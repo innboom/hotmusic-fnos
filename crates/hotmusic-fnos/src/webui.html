@@ -1,0 +1,2721 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>HotMusic 无损设置</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg-rail: #f8f9fb;
+    --bg-canvas: #ffffff;
+    --bg-subtle: #f4f5f8;
+    --bg-hover: rgba(15, 23, 42, 0.04);
+    --ink: #111827;
+    --ink-2: #4b5563;
+    --ink-3: #8c95a6;
+    --line: #e9ecf1;
+    --line-soft: #f2f4f7;
+    --accent: #18181b;
+    --accent-hover: #27272a;
+    --blue: #2563eb;
+    --blue-soft: #eff6ff;
+    --blue-border: #dbeafe;
+    --green: #059669;
+    --green-soft: #ecfdf5;
+    --green-dot: #10b981;
+    --amber: #d97706;
+    --amber-soft: #fffbeb;
+    --red: #dc2626;
+    --red-soft: #fef2f2;
+    --radius-lg: 14px;
+    --radius-md: 10px;
+    --radius-sm: 8px;
+    --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.04), 0 4px 12px rgba(15, 23, 42, 0.02);
+    --shadow-modal: 0 20px 50px rgba(15, 23, 42, 0.14), 0 4px 12px rgba(15, 23, 42, 0.06);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg-canvas);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Custom subtle scrollbars */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: rgba(15, 23, 42, 0.12); border-radius: 99px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(15, 23, 42, 0.22); }
+
+  /* Two-Column App Shell */
+  .app-shell {
+    display: flex;
+    height: 100vh;
+    width: 100%;
+    overflow: hidden;
+    background: var(--bg-canvas);
+  }
+
+  /* Left Navigation Rail */
+  .sidebar {
+    width: 232px;
+    flex-shrink: 0;
+    background: var(--bg-rail);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    padding: 20px 14px 16px;
+    user-select: none;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 2px 8px 18px;
+    margin-bottom: 6px;
+  }
+  .brand-mark {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    background: var(--ink);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-shadow: 0 2px 6px rgba(17, 24, 39, 0.14);
+  }
+  .brand-info { min-width: 0; }
+  .brand-title {
+    font-size: 15px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    line-height: 1.2;
+  }
+  .brand-status {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11.5px;
+    color: var(--ink-3);
+    margin-top: 3px;
+  }
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green-dot);
+    flex-shrink: 0;
+    box-shadow: 0 0 0 2.5px rgba(16, 185, 129, 0.16);
+  }
+  .status-dot.warn {
+    background: var(--amber);
+    box-shadow: 0 0 0 2.5px rgba(245, 158, 11, 0.16);
+  }
+
+  .nav-group-label {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--ink-3);
+    letter-spacing: 0.04em;
+    padding: 8px 10px 4px;
+  }
+  .nav-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    overflow-y: auto;
+  }
+  .nav-spacer { height: 10px; }
+
+  .nav-btn {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-2);
+    padding: 9px 11px;
+    border-radius: var(--radius-md);
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+  }
+  .nav-btn:hover {
+    background: var(--bg-hover);
+    color: var(--ink);
+  }
+  .nav-btn.active {
+    background: #ffffff;
+    color: var(--ink);
+    font-weight: 600;
+    border-color: var(--line);
+    box-shadow: var(--shadow-xs);
+  }
+  .nav-btn-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .nav-icon {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--ink-3);
+    transition: color 0.15s ease;
+    flex-shrink: 0;
+  }
+  .nav-btn:hover .nav-icon,
+  .nav-btn.active .nav-icon {
+    color: var(--ink);
+  }
+  .nav-count {
+    background: rgba(15, 23, 42, 0.06);
+    color: var(--ink-2);
+    font-size: 11px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 99px;
+    font-variant-numeric: tabular-nums;
+  }
+  .nav-btn.active .nav-count {
+    background: var(--ink);
+    color: #ffffff;
+  }
+
+  .sidebar-footer {
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+    margin-top: 8px;
+  }
+  .sidebar-action {
+    width: 100%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border: 1px solid var(--line);
+    background: #ffffff;
+    color: var(--ink-2);
+    padding: 8px 12px;
+    border-radius: var(--radius-md);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    box-shadow: var(--shadow-xs);
+  }
+  .sidebar-action:hover {
+    color: var(--ink);
+    border-color: #d5d9e2;
+    background: #fcfcfd;
+  }
+  .sidebar-action:active { transform: scale(0.985); }
+
+  /* Right Main Workspace */
+  .main-area {
+    flex: 1;
+    height: 100vh;
+    overflow-y: auto;
+    padding: 34px 44px 60px;
+    background: var(--bg-canvas);
+  }
+  .panel {
+    max-width: 900px;
+    margin: 0 auto;
+    animation: fadeSlideIn 0.18s ease-out;
+  }
+  @keyframes fadeSlideIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  .panel-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 24px;
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--line-soft);
+    flex-wrap: wrap;
+  }
+  .panel-header h1 {
+    margin: 0;
+    font-size: 21px;
+    font-weight: 650;
+    letter-spacing: -0.025em;
+    color: var(--ink);
+    line-height: 1.25;
+  }
+  .panel-header p {
+    margin: 5px 0 0;
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+
+  /* Clean Hairline Sections / Cards */
+  .section-block {
+    margin-bottom: 24px;
+  }
+  .section-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-3);
+    letter-spacing: 0.02em;
+    margin: 0 0 10px 2px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .card {
+    background: #ffffff;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    padding: 18px 22px;
+    box-shadow: var(--shadow-sm);
+  }
+  .card-flush {
+    padding: 0;
+    overflow: hidden;
+  }
+  .card-title-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 15px 20px;
+    border-bottom: 1px solid var(--line-soft);
+    flex-wrap: wrap;
+  }
+  .card-title-text {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  /* Form Controls */
+  .field { margin-bottom: 16px; }
+  .field:last-child { margin-bottom: 0; }
+  .field-label {
+    display: block;
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--ink);
+    margin-bottom: 7px;
+  }
+  .hint {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 4px;
+    line-height: 1.45;
+  }
+  .input-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  input[type="text"], input[type="number"], select, textarea {
+    width: 100%;
+    padding: 9px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: #ffffff;
+    color: var(--ink);
+    font-size: 13.5px;
+    font-family: inherit;
+    outline: none;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  }
+  input[type="text"]:hover, input[type="number"]:hover, select:hover, textarea:hover {
+    border-color: #d4d8e1;
+  }
+  input[type="text"]:focus, input[type="number"]:focus, select:focus, textarea:focus {
+    border-color: var(--ink);
+    box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.06);
+  }
+  select {
+    appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 11px center;
+    padding-right: 34px;
+    cursor: pointer;
+  }
+
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 14px;
+    margin-top: 14px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line-soft);
+  }
+
+  /* Buttons */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 8px 15px;
+    border-radius: var(--radius-md);
+    font-size: 13px;
+    font-weight: 550;
+    font-family: inherit;
+    border: 1px solid var(--line);
+    background: #ffffff;
+    color: var(--ink);
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.15s ease;
+    text-decoration: none;
+    box-shadow: var(--shadow-xs);
+  }
+  .btn:hover:not(:disabled) {
+    background: #f9fafb;
+    border-color: #d1d5db;
+  }
+  .btn:active:not(:disabled) { transform: scale(0.98); }
+  .btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+    box-shadow: none;
+  }
+  .btn-primary {
+    background: var(--accent);
+    color: #ffffff;
+    border-color: var(--accent);
+    box-shadow: 0 1px 2px rgba(17, 24, 39, 0.12);
+  }
+  .btn-primary:hover:not(:disabled) {
+    background: var(--accent-hover);
+    border-color: var(--accent-hover);
+  }
+  .btn-soft {
+    background: var(--bg-subtle);
+    border-color: transparent;
+    color: var(--ink);
+    box-shadow: none;
+  }
+  .btn-soft:hover:not(:disabled) {
+    background: #e9ecf2;
+    border-color: transparent;
+  }
+  .btn-blue-soft {
+    background: var(--blue-soft);
+    border-color: var(--blue-border);
+    color: var(--blue);
+    box-shadow: none;
+  }
+  .btn-blue-soft:hover:not(:disabled) {
+    background: #dbeafe;
+    border-color: #bfdbfe;
+  }
+  .btn-danger-ghost {
+    color: var(--red);
+    border-color: transparent;
+    background: transparent;
+    box-shadow: none;
+  }
+  .btn-danger-ghost:hover:not(:disabled) {
+    background: var(--red-soft);
+    border-color: #fecaca;
+  }
+  .btn-sm {
+    padding: 5.5px 11px;
+    font-size: 12.5px;
+    border-radius: var(--radius-sm);
+  }
+
+  /* Pills & Badges */
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2.5px 9px;
+    border-radius: 99px;
+    font-size: 11.5px;
+    font-weight: 550;
+    white-space: nowrap;
+  }
+  .badge-ok { background: var(--green-soft); color: var(--green); }
+  .badge-muted { background: var(--bg-subtle); color: var(--ink-3); }
+  .badge-warn { background: var(--amber-soft); color: var(--amber); }
+  .badge-info { background: var(--blue-soft); color: var(--blue); }
+  .badge-ink { background: #f3f4f6; color: var(--ink); }
+
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 9px;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    background: var(--bg-subtle);
+    color: var(--ink-2);
+    border: 1px solid transparent;
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .chip:hover {
+    background: #e9ecf2;
+    color: var(--ink);
+  }
+
+  /* Setting Rows & Minimalist Switch */
+  .setting-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+    padding: 13px 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .setting-row:first-child { padding-top: 2px; }
+  .setting-row:last-child { border-bottom: none; padding-bottom: 2px; }
+  .setting-title {
+    font-size: 13.5px;
+    font-weight: 550;
+    color: var(--ink);
+  }
+
+  .toggle {
+    position: relative;
+    display: inline-block;
+    width: 38px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+  .toggle input { opacity: 0; width: 0; height: 0; }
+  .toggle-slider {
+    position: absolute;
+    cursor: pointer;
+    inset: 0;
+    background: #dfe3ea;
+    transition: background 0.18s ease;
+    border-radius: 99px;
+  }
+  .toggle-slider:before {
+    position: absolute;
+    content: "";
+    height: 18px;
+    width: 18px;
+    left: 2px;
+    bottom: 2px;
+    background: #ffffff;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    border-radius: 50%;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.18);
+  }
+  .toggle input:checked + .toggle-slider { background: var(--ink); }
+  .toggle input:checked + .toggle-slider:before { transform: translateX(16px); }
+  .toggle input:disabled + .toggle-slider { opacity: 0.4; cursor: not-allowed; }
+
+  /* Platform Monogram Emblem */
+  .plat-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 700;
+    flex-shrink: 0;
+    letter-spacing: -0.02em;
+  }
+  .plat-kuwo { background: #fef9c3; color: #a16207; }
+  .plat-netease { background: #fee2e2; color: #b91c1c; }
+  .plat-qqmusic { background: #dcfce7; color: #15803d; }
+  .plat-kugou { background: #dbeafe; color: #1d4ed8; }
+
+  /* Auth List */
+  .auth-list {
+    display: flex;
+    flex-direction: column;
+  }
+  .auth-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--line-soft);
+    flex-wrap: wrap;
+    transition: background 0.15s ease;
+  }
+  .auth-item:last-child { border-bottom: none; }
+  .auth-item:hover { background: #fafbfc; }
+  .auth-item-left {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    flex: 1;
+    min-width: 240px;
+  }
+  .auth-item-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .auth-item-name {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--ink);
+  }
+
+  /* Source Config List */
+  .source-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .source-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: #ffffff;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .source-item:hover:not(.locked) {
+    border-color: #cbd5e1;
+    box-shadow: var(--shadow-xs);
+  }
+  .source-item.checked {
+    border-color: var(--ink);
+    background: #fafbfc;
+  }
+  .source-item.locked {
+    background: #fafbfc;
+    border-style: dashed;
+    cursor: not-allowed;
+  }
+  .source-item.locked .source-left { opacity: 0.58; }
+  .source-left {
+    display: flex;
+    align-items: center;
+    gap: 13px;
+    min-width: 0;
+  }
+  .source-check {
+    width: 17px;
+    height: 17px;
+    accent-color: var(--ink);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .source-item.locked .source-check { cursor: not-allowed; }
+
+  /* Daily Recommend Grid (Only 3 Auth Platforms) */
+  .daily-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    margin-top: 14px;
+  }
+  .daily-card {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    padding: 16px;
+    background: #ffffff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+    transition: all 0.15s ease;
+  }
+  .daily-card:hover:not(.locked) {
+    border-color: #cbd5e1;
+    box-shadow: var(--shadow-xs);
+  }
+  .daily-card.selected {
+    border-color: var(--ink);
+    background: #fafbfc;
+    box-shadow: 0 0 0 1px var(--ink);
+  }
+  .daily-card.locked {
+    background: #fafbfc;
+    border-style: dashed;
+  }
+  .daily-card.locked .daily-card-top { opacity: 0.58; }
+  .daily-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .daily-card-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .daily-card-name { font-size: 14px; font-weight: 600; color: var(--ink); }
+
+  .notice-box {
+    background: var(--bg-rail);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 12px 15px;
+    font-size: 13px;
+    color: var(--ink-2);
+    margin-top: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  /* Unified Search Bar (Antigravity Command-bar Style) */
+  .search-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px;
+    background: #ffffff;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    margin-bottom: 18px;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .search-bar:focus-within {
+    border-color: var(--ink);
+    box-shadow: 0 0 0 3px rgba(17, 24, 39, 0.06);
+  }
+  .search-bar select {
+    width: auto;
+    min-width: 158px;
+    border: none;
+    background-color: var(--bg-subtle);
+    border-radius: var(--radius-sm);
+    padding: 8px 30px 8px 11px;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .search-bar select:focus { box-shadow: none; }
+  .search-bar input {
+    flex: 1;
+    min-width: 180px;
+    border: none;
+    background: transparent;
+    padding: 8px 6px;
+    font-size: 14px;
+  }
+  .search-bar input:focus { box-shadow: none; }
+
+  /* Crisp Tables */
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  thead th {
+    text-align: left;
+    padding: 11px 14px;
+    background: #fafbfc;
+    color: var(--ink-3);
+    font-weight: 600;
+    font-size: 11.5px;
+    letter-spacing: 0.02em;
+    border-bottom: 1px solid var(--line);
+  }
+  tbody td {
+    text-align: left;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line-soft);
+    vertical-align: middle;
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr { transition: background 0.12s ease; }
+  tbody tr:hover { background: #fafbfc; }
+
+  .plat-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 550;
+    color: var(--ink-2);
+    white-space: nowrap;
+  }
+  .plat-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .dot-kuwo { background: #eab308; }
+  .dot-netease { background: #ef4444; }
+  .dot-qqmusic { background: #22c55e; }
+  .dot-kugou { background: #3b82f6; }
+
+  .progress-bar {
+    width: 100%;
+    height: 5px;
+    background: #eef0f4;
+    border-radius: 99px;
+    overflow: hidden;
+    margin-top: 6px;
+  }
+  .progress-fill {
+    height: 100%;
+    background: var(--ink);
+    border-radius: 99px;
+    transition: width 0.3s ease;
+  }
+
+  /* Glassy Modals */
+  .modal-mask {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.28);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+    padding: 16px;
+  }
+  .modal {
+    background: #ffffff;
+    border-radius: 16px;
+    max-width: 520px;
+    width: 100%;
+    padding: 22px 24px;
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-modal);
+    animation: fadeSlideIn 0.16s ease-out;
+  }
+  .modal h3 {
+    margin: 0 0 14px;
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+  }
+
+  .segmented {
+    display: inline-flex;
+    background: var(--bg-subtle);
+    padding: 3px;
+    border-radius: var(--radius-md);
+    gap: 3px;
+    margin-bottom: 14px;
+    align-self: flex-start;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--ink-2);
+    padding: 6px 14px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 550;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .seg-btn.active {
+    background: #ffffff;
+    color: var(--ink);
+    box-shadow: var(--shadow-xs);
+  }
+
+  .breadcrumbs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    align-items: center;
+    font-size: 12px;
+    margin-top: 10px;
+    color: var(--ink-3);
+  }
+  .crumb-btn {
+    background: var(--bg-subtle);
+    border: 1px solid transparent;
+    color: var(--ink-2);
+    border-radius: 6px;
+    padding: 2px 8px;
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .crumb-btn:hover { background: #e9ecf2; color: var(--ink); }
+
+  .dir-list {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    max-height: 260px;
+    overflow-y: auto;
+    margin: 10px 0;
+  }
+  .dir-item {
+    padding: 10px 13px;
+    border-bottom: 1px solid var(--line-soft);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    transition: background 0.12s ease;
+  }
+  .dir-item:last-child { border-bottom: none; }
+  .dir-item:hover { background: var(--bg-rail); }
+
+  .qr-box { text-align: center; padding: 10px 0 4px; }
+  .qr-box img {
+    width: 186px;
+    height: 186px;
+    border-radius: 12px;
+    background: #ffffff;
+    padding: 10px;
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-xs);
+  }
+
+  /* Centered Floating Pill Toast */
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    padding: 10px 18px;
+    border-radius: 99px;
+    background: var(--ink);
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: 0 10px 30px rgba(15, 23, 42, 0.22);
+    z-index: 2000;
+    display: none;
+    max-width: 90vw;
+    white-space: nowrap;
+  }
+
+  .hidden { display: none !important; }
+
+  @media (max-width: 760px) {
+    .app-shell { flex-direction: column; height: auto; min-height: 100vh; overflow: visible; }
+    .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--line); padding: 12px 14px; }
+    .nav-group-label, .nav-spacer, .sidebar-footer { display: none; }
+    .nav-list { flex-direction: row; overflow-x: auto; gap: 4px; }
+    .nav-btn { width: auto; white-space: nowrap; }
+    .main-area { height: auto; padding: 20px 16px 40px; }
+    .daily-grid { grid-template-columns: 1fr; }
+    .search-bar { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+<div class="app-shell">
+  <!-- 左侧功能列表 -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 18V5l12-2v13"/>
+          <circle cx="6" cy="18" r="3"/>
+          <circle cx="18" cy="16" r="3"/>
+        </svg>
+      </div>
+      <div class="brand-info">
+        <div class="brand-title">HotMusic</div>
+        <div class="brand-status">
+          <span id="statusDot" class="status-dot"></span>
+          <span id="statusText">加载中...</span>
+        </div>
+      </div>
+    </div>
+
+    <nav class="nav-list">
+      <div class="nav-group-label">配置</div>
+      <button class="nav-btn active" id="nav-download" onclick="switchNav('download')">
+        <span class="nav-btn-left">
+          <span class="nav-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          </span>下载设置
+        </span>
+      </button>
+      <button class="nav-btn" id="nav-auth" onclick="switchNav('auth')">
+        <span class="nav-btn-left">
+          <span class="nav-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+          </span>音源认证
+        </span>
+      </button>
+      <button class="nav-btn" id="nav-sources" onclick="switchNav('sources')">
+        <span class="nav-btn-left">
+          <span class="nav-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="2" y1="14" x2="6" y2="14"/><line x1="10" y1="8" x2="14" y2="8"/><line x1="18" y1="16" x2="22" y2="16"/></svg>
+          </span>音源配置
+        </span>
+      </button>
+      <button class="nav-btn" id="nav-daily" onclick="switchNav('daily')">
+        <span class="nav-btn-left">
+          <span class="nav-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+          </span>每日推荐
+        </span>
+      </button>
+
+      <div class="nav-spacer"></div>
+      <div class="nav-group-label">曲库</div>
+      <button class="nav-btn" id="nav-tasks" onclick="switchNav('tasks')">
+        <span class="nav-btn-left">
+          <span class="nav-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+          </span>下载记录
+        </span>
+        <span class="nav-count" id="navTaskCount">0</span>
+      </button>
+      <button class="nav-btn" id="nav-search" onclick="switchNav('search')">
+        <span class="nav-btn-left">
+          <span class="nav-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          </span>在线搜歌
+        </span>
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <button class="sidebar-action" onclick="triggerScan()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        扫描飞牛曲库
+      </button>
+    </div>
+  </aside>
+
+  <!-- 右侧主要功能区 -->
+  <main class="main-area">
+
+    <!-- 1. 下载设置 -->
+    <section class="panel" id="panel-download">
+      <div class="panel-header">
+        <div>
+          <h1>下载设置</h1>
+          <p>配置飞牛曲库保存目录、默认下载音质与记录同步清理</p>
+        </div>
+        <button class="btn btn-primary" onclick="saveDownloadSettings()">保存设置</button>
+      </div>
+
+      <div class="section-block">
+        <div class="section-label">目录与音质</div>
+        <div class="card">
+          <div class="field">
+            <label class="field-label">下载目录</label>
+            <div class="input-row">
+              <input type="text" id="saveDir" placeholder="/vol1/1000/Music" onclick="if(!this.value)openDirBrowser()" />
+              <button class="btn" type="button" onclick="openDirBrowser()">选择目录</button>
+            </div>
+            <div class="hint">建议选择飞牛音乐已关联的曲库目录，下载完成后自动触发增量扫描入库</div>
+            <div id="detectedDirsWrap" class="chips"></div>
+          </div>
+
+          <div class="field">
+            <label class="field-label">下载音质</label>
+            <select id="defaultQuality"></select>
+          </div>
+
+          <div class="setting-row" style="padding-bottom:0;">
+            <div>
+              <div class="setting-title">音质缺失时自动降级</div>
+              <div class="hint">若歌曲无母带档位，自动按 母带 → Hi-Res → 无损 FLAC → 320k MP3 选取最高可用档位</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="autoDowngrade" /><span class="toggle-slider"></span></label>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-label">记录清理（同步飞牛）</div>
+        <div class="card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">下载完成后自动清空记录</div>
+              <div class="hint">歌曲落盘入库后自动清除任务记录，并同步清空飞牛音乐「⬇ 下载无损到曲库」歌单内的记录</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="clearAfterDownload" /><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">手动清空历史记录</div>
+              <div class="hint" id="feiniuRecordHint">同步清空下载队列与飞牛音乐「⬇ 下载无损到曲库」歌单内的残留记录，不影响已落盘文件</div>
+            </div>
+            <button class="btn btn-sm" type="button" onclick="clearCompletedTasks()">清空记录</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-label">飞牛联动与文件规则</div>
+        <div class="card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">启用飞牛「⬇ 下载无损到曲库」歌单</div>
+              <div class="hint">在飞牛音乐将歌曲添加到此歌单即自动解密下载无损到曲库</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="enableDownloadPlaylist" /><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">点击飞牛「收藏 ♡」时自动下载</div>
+              <div class="hint">在飞牛音乐点击红心收藏在线歌曲时自动下载落盘</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="saveOnFavorite" /><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">添加到普通自建歌单时自动下载</div>
+              <div class="hint">将在线歌曲添加进任意自建歌单时同步后台下载保存</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="saveOnAddToPlaylist" /><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">边听边存</div>
+              <div class="hint">在飞牛音乐播放试听在线歌曲时同步下载保存</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="saveOnPlay" /><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">写入高清封面与内嵌歌词标签</div>
+              <div class="hint">将歌名、歌手、专辑、原图封面与歌词元数据写入音频文件</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="writeMetadata" /><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">同步保存独立 .lrc 歌词文件</div>
+              <div class="hint">在音频同目录额外生成同名 .lrc 歌词文件</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="downloadLrc" /><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="grid-3">
+            <div>
+              <label class="field-label">文件命名模板</label>
+              <input type="text" id="namingTemplate" placeholder="{song} - {artist}" />
+              <div class="hint">{song} {artist} {album} {quality}</div>
+            </div>
+            <div>
+              <label class="field-label">同名文件处理</label>
+              <select id="duplicateStrategy">
+                <option value="cancel">跳过已存在文件</option>
+                <option value="overwrite">覆盖已有文件</option>
+                <option value="rename">自动编号保留两份</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label">同时下载数 (1-10)</label>
+              <input type="number" id="maxConcurrent" min="1" max="10" value="3" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;">
+        <button class="btn btn-primary" onclick="saveDownloadSettings()">保存设置</button>
+      </div>
+    </section>
+
+    <!-- 2. 音源认证 -->
+    <section class="panel hidden" id="panel-auth">
+      <div class="panel-header">
+        <div>
+          <h1>音源认证</h1>
+          <p>默认酷我免登录可用；网易云、QQ 音乐、酷狗音乐需认证登录后启用</p>
+        </div>
+      </div>
+
+      <div class="card card-flush">
+        <div class="auth-list">
+          <div class="auth-item">
+            <div class="auth-item-left">
+              <div class="plat-avatar plat-kuwo">酷我</div>
+              <div>
+                <div class="auth-item-head">
+                  <span class="auth-item-name">酷我音乐</span>
+                  <span class="badge badge-ok">默认就绪</span>
+                </div>
+                <div class="hint">内置免登录认证，开箱支持臻品母带 / Hi-Res / 无损 FLAC 搜索与解密</div>
+              </div>
+            </div>
+            <span class="badge badge-ink">免登录默认音源</span>
+          </div>
+
+          <div class="auth-item">
+            <div class="auth-item-left">
+              <div class="plat-avatar plat-netease">网易</div>
+              <div>
+                <div class="auth-item-head">
+                  <span class="auth-item-name">网易云音乐</span>
+                  <span id="authBadge-netease" class="badge badge-muted">未认证</span>
+                </div>
+                <div class="hint" id="authDesc-netease">需使用网易云音乐 App 扫码或填入包含 MUSIC_U 的 Cookie 完成认证</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm btn-primary" id="authBtn-netease" onclick="openLoginModal('netease')">认证登录</button>
+              <button class="btn btn-sm btn-danger-ghost hidden" id="logoutBtn-netease" onclick="logoutPlatform('netease')">退出</button>
+            </div>
+          </div>
+
+          <div class="auth-item">
+            <div class="auth-item-left">
+              <div class="plat-avatar plat-qqmusic">QQ</div>
+              <div>
+                <div class="auth-item-head">
+                  <span class="auth-item-name">QQ 音乐</span>
+                  <span id="authBadge-qqmusic" class="badge badge-muted">未认证</span>
+                </div>
+                <div class="hint" id="authDesc-qqmusic">需使用手机 QQ 音乐扫码或填入 UIN / Authst 凭据完成认证</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm btn-primary" id="authBtn-qqmusic" onclick="openLoginModal('qqmusic')">认证登录</button>
+              <button class="btn btn-sm btn-danger-ghost hidden" id="logoutBtn-qqmusic" onclick="logoutPlatform('qqmusic')">退出</button>
+            </div>
+          </div>
+
+          <div class="auth-item">
+            <div class="auth-item-left">
+              <div class="plat-avatar plat-kugou">酷狗</div>
+              <div>
+                <div class="auth-item-head">
+                  <span class="auth-item-name">酷狗音乐</span>
+                  <span id="authBadge-kugou" class="badge badge-muted">未认证</span>
+                </div>
+                <div class="hint" id="authDesc-kugou">需使用手机酷狗音乐扫码或填入 UserID / Token 完成认证</div>
+              </div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-sm btn-primary" id="authBtn-kugou" onclick="openLoginModal('kugou')">认证登录</button>
+              <button class="btn btn-sm btn-danger-ghost hidden" id="logoutBtn-kugou" onclick="logoutPlatform('kugou')">退出</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. 音源配置 -->
+    <section class="panel hidden" id="panel-sources">
+      <div class="panel-header">
+        <div>
+          <h1>音源配置</h1>
+          <p>选几个搜索几个：勾选 1 个仅搜索该音源，勾选多个并发聚合搜索</p>
+        </div>
+        <span class="badge badge-ink" id="sourceSummaryBadge">已选 1 个</span>
+      </div>
+
+      <div class="section-block">
+        <div class="section-label">参与搜索的音源</div>
+        <div class="source-list" id="sourceConfigList"></div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-label">展示偏好</div>
+        <div class="card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">歌名显示音源与最高音质前缀</div>
+              <div class="hint">在飞牛音乐搜索列表中显示如 [酷我·臻品母带] 前缀（保存文件与内嵌标签自动去除）</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="showSourcePrefix" onchange="toggleSourcePrefix()" /><span class="toggle-slider"></span></label>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. 每日推荐 -->
+    <section class="panel hidden" id="panel-daily">
+      <div class="panel-header">
+        <div>
+          <h1>每日推荐</h1>
+          <p>仅支持网易云音乐、QQ 音乐、酷狗音乐三家平台，需先完成认证登录方可选择</p>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="card">
+          <div class="setting-row" style="padding-top:0;">
+            <div>
+              <div class="setting-title">在飞牛音乐启用「每日推荐」歌单</div>
+              <div class="hint">开启并选定下方已认证平台后，飞牛音乐左侧「歌单」将同步展示该账号私人日推</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="dailyRecommendEnabled" onchange="toggleDailyEnabled()" /><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="daily-grid" id="dailyCardsGrid"></div>
+
+          <div class="notice-box hidden" id="dailyNoticeBox">
+            <span id="dailyNoticeText"></span>
+            <button class="btn btn-sm btn-primary" id="dailyNoticeBtn" onclick="switchNav('auth')">前往音源认证</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-block hidden" id="dailyPreviewCard">
+        <div class="card card-flush">
+          <div class="card-title-bar">
+            <div>
+              <span class="card-title-text" id="dailySourceTitle">今日推荐曲目</span>
+              <span class="hint" id="dailyCountText" style="margin-left:8px;"></span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button class="btn btn-sm" id="btnRefreshDaily" onclick="loadDailyRecommend(true)">刷新推荐</button>
+              <button class="btn btn-sm btn-primary" onclick="saveAllDailyRecommend()">全部存入曲库</button>
+            </div>
+          </div>
+
+          <div style="overflow-x:auto;">
+            <table>
+              <thead>
+                <tr>
+                  <th style="white-space:nowrap;">#</th>
+                  <th>歌曲</th>
+                  <th>歌手 / 专辑</th>
+                  <th style="white-space:nowrap;">最高音质</th>
+                  <th style="white-space:nowrap;">大小</th>
+                  <th style="white-space:nowrap;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="dailyTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. 下载记录 -->
+    <section class="panel hidden" id="panel-tasks">
+      <div class="panel-header">
+        <div>
+          <h1>下载记录</h1>
+          <p id="tasksSubTitle">查看下载任务进度；清空记录将同步清空飞牛音乐「⬇ 下载无损到曲库」歌单记录</p>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm" onclick="loadTasks()">刷新</button>
+          <button class="btn btn-sm btn-primary" onclick="clearCompletedTasks()">清空记录（同步飞牛）</button>
+        </div>
+      </div>
+
+      <div class="card card-flush">
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>歌曲 / 歌手</th>
+                <th style="white-space:nowrap;">音源 / 音质</th>
+                <th>状态与进度</th>
+                <th>保存路径</th>
+                <th style="white-space:nowrap;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="taskTableBody">
+              <tr><td colspan="5" style="text-align:center;color:var(--ink-3);padding:32px 0;">暂无下载记录</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. 在线搜歌 -->
+    <section class="panel hidden" id="panel-search">
+      <div class="panel-header">
+        <div>
+          <h1>在线搜歌</h1>
+          <p>按已配置的音源搜索无损曲目，支持一键存入飞牛曲库或直接下载到本机</p>
+        </div>
+      </div>
+
+      <div class="search-bar">
+        <select id="searchPlatformFilter"></select>
+        <input type="text" id="testKeyword" placeholder="输入歌名、歌手或专辑回车搜索..." onkeydown="if(event.key==='Enter')runTestSearch()" />
+        <button class="btn btn-primary" id="btnTestSearch" onclick="runTestSearch()">搜索</button>
+      </div>
+
+      <div class="card card-flush">
+        <div style="overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th style="white-space:nowrap;">音源</th>
+                <th>歌曲</th>
+                <th>歌手 / 专辑</th>
+                <th style="white-space:nowrap;">最高音质</th>
+                <th style="white-space:nowrap;">大小</th>
+                <th style="white-space:nowrap;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="searchTableBody">
+              <tr><td colspan="6" style="text-align:center;color:var(--ink-3);padding:36px 0;">输入关键词开始搜索</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- 文件夹选择弹窗 -->
+<div class="modal-mask" id="dirModal" onclick="if(event.target===this)closeDirBrowser()">
+  <div class="modal">
+    <h3>选择飞牛 NAS 下载目录</h3>
+    <div id="modalDetectedBox" style="margin-bottom:10px;"></div>
+    <div class="input-row">
+      <input type="text" id="browserCurrentPath" placeholder="/vol1/1000/Music" onkeydown="if(event.key==='Enter')browseDir(this.value)" />
+      <button class="btn btn-sm" onclick="browseDir(document.getElementById('browserCurrentPath').value)">跳转</button>
+      <button class="btn btn-sm" onclick="mkdirInBrowser()">新建</button>
+    </div>
+    <div class="breadcrumbs" id="dirBreadcrumbs"></div>
+    <div class="dir-list" id="dirListBox"></div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap;">
+      <span class="hint">点击目录进入下级，确认后点选定</span>
+      <div style="display:flex;gap:8px;">
+        <button class="btn" onclick="closeDirBrowser()">取消</button>
+        <button class="btn btn-primary" onclick="confirmDirSelection()">选定此目录</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 平台扫码 / 凭据认证弹窗 -->
+<div class="modal-mask" id="loginModal" onclick="if(event.target===this)closeLoginModal()">
+  <div class="modal">
+    <h3 id="loginModalTitle">音源账号认证</h3>
+    <div class="segmented">
+      <button class="seg-btn active" id="btnModeQr" onclick="switchLoginMode('qr')">手机扫码登录</button>
+      <button class="seg-btn" id="btnModeManual" onclick="switchLoginMode('manual')">手动填入凭据</button>
+    </div>
+    <div id="loginQrPane" class="qr-box">
+      <div id="qrImgWrap">正在生成二维码...</div>
+      <div class="hint" id="qrStatusTip" style="margin-top:10px;font-size:13px;">请打开对应手机音乐 App 扫码</div>
+      <div style="margin-top:12px;"><button class="btn btn-sm" onclick="startQrSession()">刷新二维码</button></div>
+    </div>
+    <div id="loginManualPane" class="hidden">
+      <div id="manualFields"></div>
+      <div style="margin-top:14px;">
+        <button class="btn btn-primary" style="width:100%" onclick="submitManualLogin()">验证并保存</button>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+      <button class="btn" onclick="closeLoginModal()">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const QUALITY_LABELS = {
+  "超清母带": "超清母带 (最高优先级 · 网易超清母带 / QQ酷我臻品母带)",
+  "臻品母带": "臻品母带 (24bit/192kHz 母带级 · 推荐默认)",
+  "沉浸环绕声": "沉浸环绕声",
+  "高清环绕声": "高清环绕声",
+  "臻品全景声 7.1.4": "臻品全景声 7.1.4",
+  "臻品全景声 5.1": "臻品全景声 5.1",
+  "臻品全景声": "臻品全景声",
+  "hires": "Hi-Res 高解析无损 (24bit/96kHz FLAC)",
+  "flac": "FLAC 标准无损 (16bit/44.1kHz)",
+  "ape": "APE 无损压缩",
+  "320kmp3": "320k MP3 (高品质有损)",
+  "128kmp3": "128k MP3 (标准音质)",
+  "300kogg": "300k OGG",
+  "192kogg": "192k OGG",
+  "100kogg": "100k OGG",
+  "96kogg": "96k OGG",
+  "192kaac": "192k AAC",
+  "96kaac": "96k AAC",
+  "48kaac": "48k AAC"
+};
+
+const ALL_SOURCES = [
+  { id: "kuwo", short: "酷我", avatarClass: "plat-kuwo", name: "酷我音乐", defaultFree: true, desc: "默认免登录音源，支持臻品母带 / Hi-Res / 无损 FLAC" },
+  { id: "netease", short: "网易", avatarClass: "plat-netease", name: "网易云音乐", defaultFree: false, desc: "认证登录后可搜索并下载网易云超清母带 / 无损曲库" },
+  { id: "qqmusic", short: "QQ", avatarClass: "plat-qqmusic", name: "QQ 音乐", defaultFree: false, desc: "认证登录后可搜索并下载 QQ 音乐臻品母带 / 无损曲库" },
+  { id: "kugou", short: "酷狗", avatarClass: "plat-kugou", name: "酷狗音乐", defaultFree: false, desc: "认证登录后可搜索并下载酷狗音乐高解析 / 无损曲库" }
+];
+
+const DAILY_PLATFORMS = [
+  { id: "netease", short: "网易", avatarClass: "plat-netease", name: "网易云音乐", desc: "同步网易云账号个性化每日推荐约 30 首" },
+  { id: "qqmusic", short: "QQ", avatarClass: "plat-qqmusic", name: "QQ 音乐", desc: "同步 QQ 音乐账号专属每日 30 首 / 私人雷达" },
+  { id: "kugou", short: "酷狗", avatarClass: "plat-kugou", name: "酷狗音乐", desc: "同步酷狗音乐账号个性化每日推荐曲目" }
+];
+
+const PLAT_NAMES = {
+  kuwo: "酷我音乐",
+  netease: "网易云音乐",
+  qqmusic: "QQ 音乐",
+  kugou: "酷狗音乐"
+};
+
+let currentNav = "download";
+let currentSettings = null;
+let detectedMusicDirs = [];
+let feiniuDownloadRecords = 0;
+let authState = { kuwo: true, netease: false, qqmusic: false, kugou: false };
+let authAccountLabel = { netease: "", qqmusic: "", kugou: "" };
+
+let currentLoginPlatform = "";
+let qrPollTimer = null;
+let currentQrId = "";
+let browserParentPath = "";
+
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(window._toastT);
+  window._toastT = setTimeout(() => { el.style.display = "none"; }, 3000);
+}
+
+async function api(path, opts = {}) {
+  const clean = path.startsWith("/") ? "." + path : path;
+  const res = await fetch(clean, {
+    headers: { "Content-Type": "application/json" },
+    ...opts
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.code === -1) {
+    throw new Error(data.error || data.msg || ("HTTP " + res.status));
+  }
+  return data;
+}
+
+function switchNav(name) {
+  currentNav = name;
+  ["download", "auth", "sources", "daily", "tasks", "search"].forEach(k => {
+    document.getElementById("nav-" + k).classList.toggle("active", k === name);
+    document.getElementById("panel-" + k).classList.toggle("hidden", k !== name);
+  });
+  if (name === "auth" || name === "sources" || name === "daily") {
+    refreshAuthAndSettings();
+  }
+  if (name === "daily") {
+    maybeLoadDailyOnView();
+  }
+  if (name === "tasks" || name === "download") {
+    loadTasks();
+  }
+}
+
+async function loadInitial() {
+  try {
+    const [st, loginData, cfg] = await Promise.all([
+      api("/api/status"),
+      api("/api/login/all").catch(() => ({})),
+      api("/api/settings")
+    ]);
+    populateQualityOptions(st.qualities || Object.keys(QUALITY_LABELS));
+    applyAuthData(loginData);
+    renderStatus(st);
+    renderSettings(cfg.settings);
+    loadTasks();
+    if (new URLSearchParams(window.location.search).get("pickDir") === "1") {
+      openDirBrowser();
+    }
+  } catch (e) {
+    showToast("初始化加载失败: " + e.message);
+  }
+}
+
+async function refreshAuthAndSettings() {
+  try {
+    const [loginData, cfg, st] = await Promise.all([
+      api("/api/login/all"),
+      api("/api/settings"),
+      api("/api/status")
+    ]);
+    applyAuthData(loginData);
+    renderStatus(st);
+    renderSettings(cfg.settings);
+  } catch (e) {}
+}
+
+function populateQualityOptions(list) {
+  const sel = document.getElementById("defaultQuality");
+  sel.innerHTML = "";
+  list.forEach(q => {
+    const opt = document.createElement("option");
+    opt.value = q;
+    opt.textContent = QUALITY_LABELS[q] || q;
+    sel.appendChild(opt);
+  });
+}
+
+function renderStatus(st) {
+  const dot = document.getElementById("statusDot");
+  const txt = document.getElementById("statusText");
+  if (st.takeoverActive && st.upstreamConnected) {
+    dot.className = "status-dot";
+    txt.textContent = "已接管飞牛音乐";
+  } else if (st.upstreamConnected) {
+    dot.className = "status-dot";
+    txt.textContent = "飞牛音乐已连接";
+  } else {
+    dot.className = "status-dot warn";
+    txt.textContent = "等待飞牛音乐";
+  }
+
+  feiniuDownloadRecords = st.stats?.feiniuDownloadRecords || 0;
+  updateFeiniuRecordHints();
+
+  detectedMusicDirs = st.detectedMusicDirs || [];
+  const wrap = document.getElementById("detectedDirsWrap");
+  wrap.innerHTML = "";
+  detectedMusicDirs.forEach(d => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "chip";
+    btn.textContent = "检测到曲库：" + d;
+    btn.onclick = () => {
+      document.getElementById("saveDir").value = d;
+      showToast("已填入目录 " + d + "，请点击「保存设置」");
+    };
+    wrap.appendChild(btn);
+  });
+}
+
+function updateFeiniuRecordHints() {
+  const hint = document.getElementById("feiniuRecordHint");
+  if (hint) {
+    hint.textContent = feiniuDownloadRecords > 0
+      ? `当前飞牛「⬇ 下载无损到曲库」歌单内有 ${feiniuDownloadRecords} 条记录，点击右侧按钮可一键同步清空`
+      : "同步清空下载队列与飞牛音乐「⬇ 下载无损到曲库」歌单内的残留记录，不影响已落盘文件";
+  }
+  const sub = document.getElementById("tasksSubTitle");
+  if (sub) {
+    sub.textContent = feiniuDownloadRecords > 0
+      ? `当前飞牛「⬇ 下载无损到曲库」歌单中有 ${feiniuDownloadRecords} 条记录；点击右上角清空将同步清除`
+      : "查看下载任务进度；清空记录将同步清空飞牛音乐「⬇ 下载无损到曲库」歌单记录";
+  }
+}
+
+function applyAuthData(data) {
+  authState.kuwo = true;
+  authState.netease = !!data?.netease?.logged_in;
+  authState.qqmusic = !!data?.qqmusic?.logged_in;
+  authState.kugou = !!data?.kugou?.logged_in;
+
+  authAccountLabel.netease = authState.netease
+    ? ("已登录账号：" + (data.netease.nickname || data.netease.userid || "网易云用户"))
+    : "需使用网易云音乐 App 扫码或填入包含 MUSIC_U 的 Cookie 完成认证";
+  authAccountLabel.qqmusic = authState.qqmusic
+    ? ("已登录 QQ / UIN：" + (data.qqmusic.uin || ""))
+    : "需使用手机 QQ 音乐扫码或填入 UIN / Authst 凭据完成认证";
+  authAccountLabel.kugou = authState.kugou
+    ? ("已登录 UserID：" + (data.kugou.userid || ""))
+    : "需使用手机酷狗音乐扫码或填入 UserID / Token 完成认证";
+
+  ["netease", "qqmusic", "kugou"].forEach(p => {
+    const ok = authState[p];
+    const badge = document.getElementById("authBadge-" + p);
+    const desc = document.getElementById("authDesc-" + p);
+    const btn = document.getElementById("authBtn-" + p);
+    const outBtn = document.getElementById("logoutBtn-" + p);
+    if (badge) {
+      badge.className = "badge " + (ok ? "badge-ok" : "badge-muted");
+      badge.textContent = ok ? "已认证" : "未认证";
+    }
+    if (desc) desc.textContent = authAccountLabel[p];
+    if (btn) {
+      btn.textContent = ok ? "重新认证" : "认证登录";
+      btn.className = ok ? "btn btn-sm" : "btn btn-sm btn-primary";
+    }
+    if (outBtn) outBtn.classList.toggle("hidden", !ok);
+  });
+}
+
+function renderSettings(s) {
+  if (!s) return;
+  currentSettings = s;
+
+  document.getElementById("saveDir").value = s.saveDir || "";
+  document.getElementById("defaultQuality").value = s.defaultQuality || "臻品母带";
+  document.getElementById("autoDowngrade").checked = s.autoDowngrade !== false;
+  document.getElementById("clearAfterDownload").checked = s.clearAfterDownload !== false;
+  document.getElementById("enableDownloadPlaylist").checked = s.enableDownloadPlaylist !== false;
+  document.getElementById("saveOnFavorite").checked = s.saveOnFavorite !== false;
+  document.getElementById("saveOnAddToPlaylist").checked = !!s.saveOnAddToPlaylist;
+  document.getElementById("saveOnPlay").checked = !!s.saveOnPlay;
+  document.getElementById("writeMetadata").checked = s.writeMetadata !== false;
+  document.getElementById("downloadLrc").checked = !!s.downloadLrc;
+  document.getElementById("namingTemplate").value = s.namingTemplate || "{song} - {artist}";
+  document.getElementById("duplicateStrategy").value = s.duplicateStrategy || "cancel";
+  document.getElementById("maxConcurrent").value = s.maxConcurrent || 3;
+
+  document.getElementById("showSourcePrefix").checked = s.showSourcePrefix !== false;
+  renderSourceConfigList(s);
+  renderDailySection(s);
+  renderSearchFilterOptions(s);
+}
+
+function renderSourceConfigList(s) {
+  const box = document.getElementById("sourceConfigList");
+  box.innerHTML = "";
+  const enabledSet = new Set((s.enabledPlatforms || ["kuwo"]).filter(p => authState[p]));
+  if (enabledSet.size === 0) enabledSet.add("kuwo");
+
+  const summary = document.getElementById("sourceSummaryBadge");
+  const names = Array.from(enabledSet).map(p => PLAT_NAMES[p] || p);
+  summary.textContent = `已选 ${enabledSet.size} 个 · ${names.join(" / ")}`;
+
+  ALL_SOURCES.forEach(src => {
+    const unlocked = src.defaultFree || authState[src.id];
+    const isChecked = unlocked && enabledSet.has(src.id);
+
+    const row = document.createElement("div");
+    row.className = "source-item" + (isChecked ? " checked" : "") + (!unlocked ? " locked" : "");
+
+    const left = document.createElement("div");
+    left.className = "source-left";
+
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.className = "source-check";
+    chk.checked = isChecked;
+    chk.disabled = !unlocked;
+
+    const av = document.createElement("div");
+    av.className = "plat-avatar " + src.avatarClass;
+    av.textContent = src.short;
+
+    const info = document.createElement("div");
+    const head = document.createElement("div");
+    head.style.display = "flex";
+    head.style.alignItems = "center";
+    head.style.gap = "8px";
+
+    const title = document.createElement("span");
+    title.style.fontWeight = "600";
+    title.textContent = src.name;
+
+    const badge = document.createElement("span");
+    if (src.defaultFree) {
+      badge.className = "badge badge-ok";
+      badge.textContent = "默认免登录";
+    } else if (unlocked) {
+      badge.className = "badge badge-ok";
+      badge.textContent = "已认证";
+    } else {
+      badge.className = "badge badge-muted";
+      badge.textContent = "未认证";
+    }
+
+    head.append(title, badge);
+    const desc = document.createElement("div");
+    desc.className = "hint";
+    desc.textContent = unlocked ? src.desc : "需先在「音源认证」完成登录后勾选";
+    info.append(head, desc);
+    left.append(chk, av, info);
+
+    const right = document.createElement("div");
+    if (!unlocked) {
+      const goBtn = document.createElement("button");
+      goBtn.type = "button";
+      goBtn.className = "btn btn-sm";
+      goBtn.textContent = "去认证";
+      goBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        switchNav("auth");
+      };
+      right.appendChild(goBtn);
+    } else {
+      const stateTag = document.createElement("span");
+      stateTag.className = isChecked ? "badge badge-ink" : "badge badge-muted";
+      stateTag.textContent = isChecked ? "已启用" : "未勾选";
+      right.appendChild(stateTag);
+    }
+
+    row.append(left, right);
+    row.onclick = (ev) => {
+      if (!unlocked) {
+        showToast(`请先在「音源认证」中登录${src.name}`);
+        return;
+      }
+      if (ev.target !== chk) chk.checked = !chk.checked;
+      onToggleSearchSource(src.id, chk.checked);
+    };
+    box.appendChild(row);
+  });
+}
+
+async function onToggleSearchSource(platId, wantChecked) {
+  const cur = new Set((currentSettings?.enabledPlatforms || ["kuwo"]).filter(p => authState[p]));
+  if (wantChecked) {
+    cur.add(platId);
+  } else {
+    if (cur.size <= 1 && cur.has(platId)) {
+      showToast("请至少保留 1 个搜索音源");
+      renderSourceConfigList(currentSettings);
+      return;
+    }
+    cur.delete(platId);
+  }
+  const nextList = ALL_SOURCES.map(s => s.id).filter(id => cur.has(id));
+  const saved = await persistSettingsPatch({ enabledPlatforms: nextList }, true);
+  if (saved) {
+    const names = saved.enabledPlatforms.map(p => PLAT_NAMES[p] || p).join("、");
+    showToast(`已更新搜索音源（${saved.enabledPlatforms.length}个）：${names}`);
+  }
+}
+
+async function toggleSourcePrefix() {
+  const val = document.getElementById("showSourcePrefix").checked;
+  const saved = await persistSettingsPatch({ showSourcePrefix: val }, true);
+  if (saved) showToast(val ? "已开启音源与音质前缀显示" : "已关闭音源与音质前缀显示");
+}
+
+function renderDailySection(s) {
+  const anyThreeAuthed = authState.netease || authState.qqmusic || authState.kugou;
+  const curPlat = (s.dailyRecommendPlatform && authState[s.dailyRecommendPlatform])
+    ? s.dailyRecommendPlatform
+    : "";
+
+  const enableInput = document.getElementById("dailyRecommendEnabled");
+  enableInput.disabled = !anyThreeAuthed;
+  enableInput.checked = anyThreeAuthed && s.dailyRecommendEnabled !== false && !!curPlat;
+
+  const grid = document.getElementById("dailyCardsGrid");
+  grid.innerHTML = "";
+
+  DAILY_PLATFORMS.forEach(p => {
+    const authed = !!authState[p.id];
+    const isSelected = authed && curPlat === p.id && s.dailyRecommendEnabled !== false;
+
+    const card = document.createElement("div");
+    card.className = "daily-card" + (isSelected ? " selected" : "") + (!authed ? " locked" : "");
+
+    const top = document.createElement("div");
+    top.className = "daily-card-top";
+
+    const head = document.createElement("div");
+    head.className = "daily-card-head";
+
+    const brand = document.createElement("div");
+    brand.className = "daily-card-brand";
+    const av = document.createElement("div");
+    av.className = "plat-avatar " + p.avatarClass;
+    av.style.width = "28px";
+    av.style.height = "28px";
+    av.style.fontSize = "11px";
+    av.textContent = p.short;
+
+    const title = document.createElement("span");
+    title.className = "daily-card-name";
+    title.textContent = p.name;
+    brand.append(av, title);
+
+    const badge = document.createElement("span");
+    badge.className = "badge " + (authed ? "badge-ok" : "badge-muted");
+    badge.textContent = authed ? "已认证" : "未认证";
+    head.append(brand, badge);
+
+    const desc = document.createElement("div");
+    desc.className = "hint";
+    desc.textContent = authed ? p.desc : "未认证登录，不可选择该平台";
+    top.append(head, desc);
+
+    const actions = document.createElement("div");
+    actions.style.display = "flex";
+    actions.style.gap = "8px";
+
+    if (authed) {
+      const pickBtn = document.createElement("button");
+      pickBtn.type = "button";
+      pickBtn.className = isSelected ? "btn btn-sm btn-primary" : "btn btn-sm";
+      pickBtn.style.width = "100%";
+      pickBtn.textContent = isSelected ? "当前使用中" : "选为每日推荐";
+      pickBtn.onclick = () => selectDailyPlatform(p.id);
+      actions.appendChild(pickBtn);
+    } else {
+      const disBtn = document.createElement("button");
+      disBtn.type = "button";
+      disBtn.className = "btn btn-sm";
+      disBtn.disabled = true;
+      disBtn.style.flex = "1";
+      disBtn.textContent = "不可选";
+
+      const authLink = document.createElement("button");
+      authLink.type = "button";
+      authLink.className = "btn btn-sm";
+      authLink.textContent = "去认证";
+      authLink.onclick = () => switchNav("auth");
+      actions.append(disBtn, authLink);
+    }
+
+    card.append(top, actions);
+    grid.appendChild(card);
+  });
+
+  const noticeBox = document.getElementById("dailyNoticeBox");
+  const noticeText = document.getElementById("dailyNoticeText");
+  const noticeBtn = document.getElementById("dailyNoticeBtn");
+  const previewCard = document.getElementById("dailyPreviewCard");
+
+  if (!anyThreeAuthed) {
+    noticeBox.classList.remove("hidden");
+    noticeText.textContent = "每日推荐仅支持网易云音乐、QQ 音乐、酷狗音乐三家平台。当前均未认证登录，请先前往「音源认证」登录。";
+    noticeBtn.classList.remove("hidden");
+    previewCard.classList.add("hidden");
+  } else if (!curPlat || s.dailyRecommendEnabled === false) {
+    noticeBox.classList.remove("hidden");
+    noticeText.textContent = s.dailyRecommendEnabled === false
+      ? "每日推荐歌单当前已关闭；点击上方已认证平台的「选为每日推荐」即可开启。"
+      : "请点击上方已认证登录的平台，将其设为飞牛音乐「每日推荐」来源。";
+    noticeBtn.classList.add("hidden");
+    previewCard.classList.add("hidden");
+  } else {
+    noticeBox.classList.add("hidden");
+    previewCard.classList.remove("hidden");
+  }
+}
+
+async function selectDailyPlatform(platId) {
+  if (!authState[platId]) {
+    showToast("该平台尚未认证登录，不可选为每日推荐");
+    return;
+  }
+  const saved = await persistSettingsPatch({
+    dailyRecommendEnabled: true,
+    dailyRecommendPlatform: platId
+  }, true);
+  if (saved) {
+    showToast(`已选用「${PLAT_NAMES[platId]}」作为每日推荐音源`);
+    await loadDailyRecommend(true);
+  }
+}
+
+async function toggleDailyEnabled() {
+  const input = document.getElementById("dailyRecommendEnabled");
+  if (input.checked) {
+    const cur = currentSettings?.dailyRecommendPlatform;
+    const candidate = (cur && authState[cur])
+      ? cur
+      : (["netease", "qqmusic", "kugou"].find(p => authState[p]) || "");
+    if (!candidate) {
+      input.checked = false;
+      showToast("请先在「音源认证」中登录网易云、QQ 音乐或酷狗音乐");
+      return;
+    }
+    const saved = await persistSettingsPatch({
+      dailyRecommendEnabled: true,
+      dailyRecommendPlatform: candidate
+    }, true);
+    if (saved) {
+      showToast(`已开启每日推荐（${PLAT_NAMES[candidate]}）`);
+      loadDailyRecommend(false);
+    }
+  } else {
+    const saved = await persistSettingsPatch({ dailyRecommendEnabled: false }, true);
+    if (saved) showToast("已关闭飞牛音乐每日推荐歌单");
+  }
+}
+
+function maybeLoadDailyOnView() {
+  if (!currentSettings) return;
+  const p = currentSettings.dailyRecommendPlatform;
+  if (currentSettings.dailyRecommendEnabled !== false && p && authState[p]) {
+    loadDailyRecommend(false);
+  }
+}
+
+function renderSearchFilterOptions(s) {
+  const sel = document.getElementById("searchPlatformFilter");
+  const prev = sel.value;
+  sel.innerHTML = "";
+
+  const enabled = (s.enabledPlatforms || ["kuwo"]).filter(p => p === "kuwo" || authState[p]);
+  const optAll = document.createElement("option");
+  optAll.value = "";
+  optAll.textContent = `按已选音源 (${enabled.length}个)`;
+  sel.appendChild(optAll);
+
+  ALL_SOURCES.forEach(src => {
+    if (src.defaultFree || authState[src.id]) {
+      const opt = document.createElement("option");
+      opt.value = src.id;
+      opt.textContent = "仅搜 " + src.name;
+      sel.appendChild(opt);
+    }
+  });
+  if (Array.from(sel.options).some(o => o.value === prev)) {
+    sel.value = prev;
+  }
+}
+
+function collectBasePayload(overrides = {}) {
+  const base = currentSettings || {};
+  const validEnabled = (base.enabledPlatforms || ["kuwo"]).filter(p => p === "kuwo" || authState[p]);
+  const validDaily = (base.dailyRecommendPlatform && authState[base.dailyRecommendPlatform])
+    ? base.dailyRecommendPlatform
+    : "";
+
+  return {
+    saveDir: document.getElementById("saveDir").value.trim(),
+    defaultQuality: document.getElementById("defaultQuality").value,
+    autoDowngrade: document.getElementById("autoDowngrade").checked,
+    clearAfterDownload: document.getElementById("clearAfterDownload").checked,
+    enabledPlatforms: validEnabled.length ? validEnabled : ["kuwo"],
+    saveOnFavorite: document.getElementById("saveOnFavorite").checked,
+    saveOnPlay: document.getElementById("saveOnPlay").checked,
+    enableDownloadPlaylist: document.getElementById("enableDownloadPlaylist").checked,
+    saveOnAddToPlaylist: document.getElementById("saveOnAddToPlaylist").checked,
+    dailyRecommendEnabled: base.dailyRecommendEnabled !== false,
+    dailyRecommendPlatform: validDaily,
+    showSourcePrefix: document.getElementById("showSourcePrefix").checked,
+    namingTemplate: document.getElementById("namingTemplate").value.trim() || "{song} - {artist}",
+    artistSeparator: base.artistSeparator || "、",
+    writeMetadata: document.getElementById("writeMetadata").checked,
+    downloadLrc: document.getElementById("downloadLrc").checked,
+    duplicateStrategy: document.getElementById("duplicateStrategy").value,
+    maxConcurrent: parseInt(document.getElementById("maxConcurrent").value || "3", 10),
+    searchLimitPerPlatform: base.searchLimitPerPlatform || 15,
+    ...overrides
+  };
+}
+
+async function persistSettingsPatch(overrides = {}, silent = false) {
+  const payload = collectBasePayload(overrides);
+  try {
+    const res = await api("/api/settings", { method: "POST", body: JSON.stringify(payload) });
+    renderSettings(res.settings);
+    if (res.settings.clearAfterDownload) {
+      loadTasks();
+    }
+    if (!silent) showToast("设置已保存生效");
+    return res.settings;
+  } catch (e) {
+    showToast("保存失败: " + e.message);
+    return null;
+  }
+}
+
+async function saveDownloadSettings() {
+  await persistSettingsPatch({}, false);
+}
+
+// =============================================================================
+// 文件夹浏览弹窗
+// =============================================================================
+function openDirBrowser() {
+  document.getElementById("dirModal").style.display = "flex";
+  const box = document.getElementById("modalDetectedBox");
+  box.innerHTML = "";
+  if (detectedMusicDirs.length > 0) {
+    const label = document.createElement("div");
+    label.className = "hint";
+    label.style.marginBottom = "4px";
+    label.textContent = "已探测到的飞牛曲库目录：";
+    box.appendChild(label);
+    const chips = document.createElement("div");
+    chips.className = "chips";
+    detectedMusicDirs.forEach(d => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "chip";
+      b.textContent = d;
+      b.onclick = () => {
+        document.getElementById("saveDir").value = d;
+        closeDirBrowser();
+        showToast("已选定目录：" + d + "，请点击保存设置");
+      };
+      chips.appendChild(b);
+    });
+    box.appendChild(chips);
+  }
+  const cur = document.getElementById("saveDir").value.trim();
+  browseDir(cur || "");
+}
+
+function closeDirBrowser() {
+  document.getElementById("dirModal").style.display = "none";
+}
+
+function renderBreadcrumbs(currentPath) {
+  const wrap = document.getElementById("dirBreadcrumbs");
+  wrap.innerHTML = "";
+  const rootBtn = document.createElement("button");
+  rootBtn.type = "button";
+  rootBtn.className = "crumb-btn";
+  rootBtn.textContent = "存储空间";
+  rootBtn.onclick = () => browseDir("");
+  wrap.appendChild(rootBtn);
+
+  if (!currentPath) return;
+  const normalized = currentPath.replace(/\\/g, "/");
+  const parts = normalized.split("/").filter(Boolean);
+  let acc = "";
+  parts.forEach((seg, idx) => {
+    const sepSpan = document.createElement("span");
+    sepSpan.textContent = "/";
+    wrap.appendChild(sepSpan);
+    if (normalized.startsWith("/")) {
+      acc += "/" + seg;
+    } else {
+      acc = idx === 0 ? (seg + "\\") : (acc.replace(/\\$/, "") + "\\" + seg);
+    }
+    const target = acc;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "crumb-btn";
+    btn.textContent = seg;
+    btn.onclick = () => browseDir(target);
+    wrap.appendChild(btn);
+  });
+}
+
+async function browseDir(path) {
+  try {
+    const data = await api("/api/fs/dirs?path=" + encodeURIComponent(path || ""));
+    document.getElementById("browserCurrentPath").value = data.current || "";
+    browserParentPath = data.parent || "";
+    renderBreadcrumbs(data.current || "");
+
+    const box = document.getElementById("dirListBox");
+    box.innerHTML = "";
+    if (data.current) {
+      const up = document.createElement("div");
+      up.className = "dir-item";
+      up.innerHTML = `<span style="display:flex;align-items:center;gap:8px;color:var(--ink-2);">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>
+        返回上级目录</span>`;
+      up.onclick = () => browseDir(browserParentPath);
+      box.appendChild(up);
+    }
+    (data.dirs || []).forEach(d => {
+      const row = document.createElement("div");
+      row.className = "dir-item";
+      const left = document.createElement("span");
+      left.style.display = "flex";
+      left.style.alignItems = "center";
+      left.style.gap = "8px";
+      left.innerHTML = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8c95a6" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`;
+      const nameSpan = document.createElement("span");
+      nameSpan.textContent = d.name;
+      left.appendChild(nameSpan);
+
+      const pickBtn = document.createElement("button");
+      pickBtn.type = "button";
+      pickBtn.className = "btn btn-sm btn-soft";
+      pickBtn.textContent = "选定";
+      pickBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        document.getElementById("saveDir").value = d.path;
+        closeDirBrowser();
+        showToast("已选定目录：" + d.path + "，请点击保存设置");
+      };
+      row.append(left, pickBtn);
+      row.onclick = () => browseDir(d.path);
+      box.appendChild(row);
+    });
+    if ((data.dirs || []).length === 0) {
+      const empty = document.createElement("div");
+      empty.style.padding = "16px";
+      empty.style.color = "var(--ink-3)";
+      empty.style.textAlign = "center";
+      empty.textContent = "无子文件夹，可直接点击右下角「选定此目录」";
+      box.appendChild(empty);
+    }
+  } catch (e) {
+    if (path) browseDir("");
+    else showToast("读取目录失败: " + e.message);
+  }
+}
+
+async function mkdirInBrowser() {
+  const base = document.getElementById("browserCurrentPath").value.trim();
+  if (!base) { showToast("请先进入一个存储空间（如 /vol1）"); return; }
+  const name = prompt("新建文件夹名称：", "Music");
+  if (!name || !name.trim()) return;
+  const sep = base.endsWith("/") || base.endsWith("\\") ? "" : "/";
+  const target = base + sep + name.trim();
+  try {
+    await api("/api/fs/mkdir", { method: "POST", body: JSON.stringify({ path: target }) });
+    browseDir(target);
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+function confirmDirSelection() {
+  const cur = document.getElementById("browserCurrentPath").value.trim();
+  if (!cur) { showToast("请先选择一个具体目录"); return; }
+  document.getElementById("saveDir").value = cur;
+  closeDirBrowser();
+  showToast("已选定目录：" + cur + "，请点击保存设置");
+}
+
+// =============================================================================
+// 每日推荐拉取与批量下载
+// =============================================================================
+async function loadDailyRecommend(forceRefresh) {
+  const btn = document.getElementById("btnRefreshDaily");
+  const tbody = document.getElementById("dailyTableBody");
+  if (!btn || !tbody) return;
+  btn.disabled = true;
+  btn.textContent = "加载中...";
+  if (forceRefresh || !tbody.children.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--ink-3);padding:26px 0;">正在拉取今日推荐歌单...</td></tr>';
+  }
+  try {
+    const data = await api("/api/daily-recommend" + (forceRefresh ? "?refresh=1" : ""));
+    document.getElementById("dailySourceTitle").textContent =
+      (data.sourceLabel || "今日推荐") + (data.day ? ` (${data.day})` : "");
+    const tracks = data.tracks || [];
+    document.getElementById("dailyCountText").textContent = `共 ${tracks.length} 首`;
+    if (tracks.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--ink-3);padding:26px 0;">暂未获取到推荐曲目</td></tr>';
+      return;
+    }
+    renderTrackRows(tbody, tracks, true);
+  } catch (e) {
+    document.getElementById("dailySourceTitle").textContent = "今日推荐";
+    document.getElementById("dailyCountText").textContent = "";
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--red);padding:26px 0;">${e.message}</td></tr>`;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "刷新推荐";
+  }
+}
+
+async function saveAllDailyRecommend() {
+  try {
+    const res = await api("/api/daily-recommend/save-all", { method: "POST" });
+    showToast(`已将 ${res.enqueued} 首推荐歌曲加入下载队列`);
+    loadTasks();
+  } catch (e) {
+    showToast("批量下载失败: " + e.message);
+  }
+}
+
+// =============================================================================
+// 通用曲目列表渲染（含文件大小显示）
+// =============================================================================
+function formatBytes(bytes) {
+  const n = Number(bytes || 0);
+  if (!n || n <= 0) return "-";
+  if (n >= 1073741824) return (n / 1073741824).toFixed(2) + " GB";
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+  if (n >= 1024) return Math.round(n / 1024) + " KB";
+  return n + " B";
+}
+
+function getTrackTopSize(item) {
+  const list = Array.isArray(item.qualities) ? item.qualities : [];
+  const matched = list.find(q => q.quality === item.topQuality) || list[0];
+  return matched ? (matched.size || 0) : 0;
+}
+
+function renderTrackRows(tbody, tracks, showIndex) {
+  tbody.innerHTML = "";
+  const pShort = { kuwo: "酷我", qqmusic: "QQ音乐", netease: "网易云", kugou: "酷狗" };
+  const pDot = { kuwo: "dot-kuwo", qqmusic: "dot-qqmusic", netease: "dot-netease", kugou: "dot-kugou" };
+  tracks.forEach((item, idx) => {
+    const tr = document.createElement("tr");
+
+    const td1 = document.createElement("td");
+    td1.style.whiteSpace = "nowrap";
+    if (showIndex) {
+      td1.style.color = "var(--ink-3)";
+      td1.style.fontVariantNumeric = "tabular-nums";
+      td1.textContent = String(idx + 1).padStart(2, "0");
+    } else {
+      const wrap = document.createElement("span");
+      wrap.className = "plat-tag";
+      const dot = document.createElement("span");
+      dot.className = "plat-dot " + (pDot[item.platform] || "");
+      const label = document.createElement("span");
+      label.textContent = pShort[item.platform] || item.platform;
+      wrap.append(dot, label);
+      td1.appendChild(wrap);
+    }
+
+    const td2 = document.createElement("td");
+    td2.style.fontWeight = "550";
+    td2.style.color = "var(--ink)";
+    td2.textContent = item.title;
+
+    const td3 = document.createElement("td");
+    td3.style.color = "var(--ink-2)";
+    td3.textContent = item.artist + (item.album ? " · " + item.album : "");
+
+    const td4 = document.createElement("td");
+    td4.style.whiteSpace = "nowrap";
+    const qBadge = document.createElement("span");
+    qBadge.className = "badge badge-info";
+    qBadge.textContent = item.topQuality;
+    td4.appendChild(qBadge);
+
+    const tdSize = document.createElement("td");
+    tdSize.style.whiteSpace = "nowrap";
+    tdSize.style.color = "var(--ink-2)";
+    tdSize.style.fontVariantNumeric = "tabular-nums";
+    tdSize.textContent = formatBytes(getTrackTopSize(item));
+    if (Array.isArray(item.qualities) && item.qualities.length > 0) {
+      tdSize.title = item.qualities
+        .map(q => `${q.quality}: ${formatBytes(q.size)}`)
+        .join("\n");
+    }
+
+    const td5 = document.createElement("td");
+    td5.style.whiteSpace = "nowrap";
+
+    const btnNas = document.createElement("button");
+    btnNas.className = "btn btn-sm btn-soft";
+    btnNas.style.marginRight = "6px";
+    btnNas.textContent = "存入曲库";
+    btnNas.onclick = async () => {
+      btnNas.disabled = true;
+      try {
+        await api("/api/test/save", { method: "POST", body: JSON.stringify({ guid: item.guid }) });
+        showToast("已加入下载队列：《" + item.title + "》");
+        btnNas.textContent = "已入队";
+        loadTasks();
+      } catch (err) {
+        btnNas.disabled = false;
+        showToast(err.message);
+      }
+    };
+
+    const btnLocal = document.createElement("button");
+    btnLocal.className = "btn btn-sm";
+    btnLocal.textContent = "下载本机";
+    btnLocal.onclick = () => downloadTrackToBrowser(item, btnLocal);
+
+    td5.append(btnNas, btnLocal);
+    tr.append(td1, td2, td3, td4, tdSize, td5);
+    tbody.appendChild(tr);
+  });
+}
+
+async function downloadTrackToBrowser(item, btn) {
+  const origText = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "准备中...";
+  try {
+    let taskId = "";
+    try {
+      const res = await api("/api/test/save", { method: "POST", body: JSON.stringify({ guid: item.guid }) });
+      taskId = res.task?.id || "";
+    } catch (saveErr) {
+      const st = await api("/api/tracks/" + encodeURIComponent(item.guid) + "/status").catch(() => null);
+      if (st?.ready) {
+        btn.textContent = "已下载";
+        triggerBrowserFileDownload("./api/tracks/" + encodeURIComponent(item.guid) + "/file");
+        setTimeout(() => { btn.disabled = false; btn.textContent = origText; }, 2200);
+        return;
+      }
+      throw saveErr;
+    }
+
+    for (let i = 0; i < 180; i++) {
+      const [tRes, trackSt] = await Promise.all([
+        api("/api/tasks").catch(() => ({ tasks: [] })),
+        api("/api/tracks/" + encodeURIComponent(item.guid) + "/status").catch(() => ({ ready: false }))
+      ]);
+      const task = (tRes.tasks || []).find(t => t.id === taskId);
+      if (task?.status === "completed" || trackSt?.ready) {
+        btn.textContent = "已下载";
+        const url = trackSt?.ready
+          ? ("./api/tracks/" + encodeURIComponent(item.guid) + "/file")
+          : ("./api/tasks/" + encodeURIComponent(taskId) + "/file");
+        triggerBrowserFileDownload(url);
+        setTimeout(() => { btn.disabled = false; btn.textContent = origText; }, 2200);
+        return;
+      }
+      if (task?.status === "error") {
+        throw new Error(task.errorMsg || "音频解密下载失败");
+      }
+      if (!task && i > 3) {
+        break;
+      }
+      if (task) {
+        const pct = task.fileSize > 0 ? Math.min(99, Math.round(task.downloaded * 100 / task.fileSize)) : 0;
+        btn.textContent = task.status === "processing" ? "写入标签..." : `下载 ${pct}%`;
+      }
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    throw new Error("等待下载超时，可在「下载记录」中查看");
+  } catch (e) {
+    showToast("下载失败: " + e.message);
+    btn.disabled = false;
+    btn.textContent = origText;
+  }
+}
+
+function triggerBrowserFileDownload(url) {
+  const a = document.createElement("a");
+  a.href = url;
+  a.style.display = "none";
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 1000);
+}
+
+// =============================================================================
+// 音源认证（扫码与凭据登录 / 退出）
+// =============================================================================
+function openLoginModal(platform) {
+  currentLoginPlatform = platform;
+  document.getElementById("loginModalTitle").textContent = (PLAT_NAMES[platform] || platform) + " 认证登录";
+  document.getElementById("loginModal").style.display = "flex";
+  renderManualForm(platform);
+  switchLoginMode("qr");
+}
+
+function closeLoginModal() {
+  clearInterval(qrPollTimer);
+  document.getElementById("loginModal").style.display = "none";
+}
+
+function switchLoginMode(mode) {
+  clearInterval(qrPollTimer);
+  document.getElementById("btnModeQr").classList.toggle("active", mode === "qr");
+  document.getElementById("btnModeManual").classList.toggle("active", mode === "manual");
+  document.getElementById("loginQrPane").classList.toggle("hidden", mode !== "qr");
+  document.getElementById("loginManualPane").classList.toggle("hidden", mode !== "manual");
+  if (mode === "qr") startQrSession();
+}
+
+function renderManualForm(platform) {
+  const box = document.getElementById("manualFields");
+  if (platform === "qqmusic") {
+    box.innerHTML = `
+      <div class="field"><label class="field-label">QQ 号 / UIN</label><input type="text" id="m_uin" placeholder="数字 QQ 号" /></div>
+      <div class="field"><label class="field-label">qqmusic_key / Authst</label><input type="text" id="m_authst" placeholder="Q_H_L_..." /></div>
+    `;
+  } else if (platform === "netease") {
+    box.innerHTML = `
+      <div class="field"><label class="field-label">网易云 Cookie（需包含 MUSIC_U）</label><textarea id="m_cookie" rows="4" placeholder="MUSIC_U=xxx; ..."></textarea></div>
+    `;
+  } else if (platform === "kugou") {
+    box.innerHTML = `
+      <div class="field"><label class="field-label">酷狗 UserID</label><input type="text" id="m_kg_uid" placeholder="数字 userid" /></div>
+      <div class="field"><label class="field-label">酷狗 Token</label><input type="text" id="m_kg_token" placeholder="token 字符串" /></div>
+    `;
+  }
+}
+
+async function startQrSession() {
+  clearInterval(qrPollTimer);
+  const wrap = document.getElementById("qrImgWrap");
+  const tip = document.getElementById("qrStatusTip");
+  wrap.textContent = "正在请求二维码...";
+  tip.textContent = "请稍候...";
+  try {
+    let data;
+    if (currentLoginPlatform === "qqmusic") {
+      data = await api("/api/login/qqmusic/qr", { method: "POST" });
+    } else {
+      data = await api("/api/login/" + currentLoginPlatform, { method: "POST", body: JSON.stringify({ action: "qr" }) });
+    }
+    currentQrId = data.qrcode_id;
+    const imgSrc = data.qr_image || ("data:image/png;base64," + data.qr_base64);
+    wrap.innerHTML = "";
+    const img = document.createElement("img");
+    img.src = imgSrc;
+    wrap.appendChild(img);
+    tip.textContent = "请打开手机 App 扫码并确认登录";
+    qrPollTimer = setInterval(pollQrStatus, 2200);
+  } catch (e) {
+    wrap.textContent = "获取二维码失败: " + e.message;
+  }
+}
+
+async function pollQrStatus() {
+  if (!currentQrId) return;
+  try {
+    let data;
+    if (currentLoginPlatform === "qqmusic") {
+      data = await api("/api/login/qqmusic/qr/" + encodeURIComponent(currentQrId));
+    } else {
+      data = await api("/api/login/" + currentLoginPlatform, {
+        method: "POST",
+        body: JSON.stringify({ action: "check", id: currentQrId })
+      });
+    }
+    const tip = document.getElementById("qrStatusTip");
+    if (data.status === "scanned") {
+      tip.textContent = "已扫码，请在手机上点击确认";
+    } else if (data.status === "confirmed" || data.logged_in) {
+      clearInterval(qrPollTimer);
+      closeLoginModal();
+      await refreshAuthAndSettings();
+      showToast((PLAT_NAMES[currentLoginPlatform] || "平台") + " 认证成功");
+    } else if (data.status === "expired" || data.status === "canceled") {
+      clearInterval(qrPollTimer);
+      tip.textContent = "二维码已失效，请点击刷新二维码";
+    }
+  } catch (e) {
+    clearInterval(qrPollTimer);
+    document.getElementById("qrStatusTip").textContent = e.message;
+  }
+}
+
+async function submitManualLogin() {
+  try {
+    if (currentLoginPlatform === "qqmusic") {
+      await api("/api/login/qqmusic/manual", {
+        method: "POST",
+        body: JSON.stringify({
+          uin: document.getElementById("m_uin").value.trim(),
+          authst: document.getElementById("m_authst").value.trim()
+        })
+      });
+    } else if (currentLoginPlatform === "netease") {
+      await api("/api/login/netease", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "manual",
+          credentials: { cookie: document.getElementById("m_cookie").value.trim() }
+        })
+      });
+    } else if (currentLoginPlatform === "kugou") {
+      await api("/api/login/kugou", {
+        method: "POST",
+        body: JSON.stringify({
+          action: "manual",
+          credentials: {
+            userid: document.getElementById("m_kg_uid").value.trim(),
+            token: document.getElementById("m_kg_token").value.trim()
+          }
+        })
+      });
+    }
+    closeLoginModal();
+    await refreshAuthAndSettings();
+    showToast((PLAT_NAMES[currentLoginPlatform] || "平台") + " 认证保存成功");
+  } catch (e) {
+    showToast("认证失败: " + e.message);
+  }
+}
+
+async function logoutPlatform(platform) {
+  try {
+    if (platform === "qqmusic") {
+      await api("/api/login/qqmusic/logout", { method: "POST" });
+    } else {
+      await api("/api/login/" + platform, { method: "POST", body: JSON.stringify({ action: "logout" }) });
+    }
+    await refreshAuthAndSettings();
+    showToast("已退出 " + (PLAT_NAMES[platform] || platform) + " 认证");
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+// =============================================================================
+// 下载记录与同步清空
+// =============================================================================
+function formatSpeed(bps) {
+  if (!bps) return "";
+  if (bps > 1048576) return (bps / 1048576).toFixed(1) + " MB/s";
+  return (bps / 1024).toFixed(0) + " KB/s";
+}
+
+async function loadTasks() {
+  try {
+    const data = await api("/api/tasks");
+    const tasks = data.tasks || [];
+    feiniuDownloadRecords = data.feiniuDownloadRecords || 0;
+    updateFeiniuRecordHints();
+
+    document.getElementById("navTaskCount").textContent = tasks.length;
+    const tbody = document.getElementById("taskTableBody");
+    if (tasks.length === 0) {
+      const extraMsg = feiniuDownloadRecords > 0
+        ? `本地任务列表为空，飞牛「⬇ 下载无损到曲库」歌单仍有 ${feiniuDownloadRecords} 条记录，点击右上角「清空记录」可同步清除`
+        : "暂无下载记录";
+      tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--ink-3);padding:32px 0;">${extraMsg}</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = "";
+    const statusMap = {
+      waiting: "排队中",
+      downloading: "下载解密中",
+      processing: "写入标签",
+      completed: "已完成",
+      error: "失败",
+      interrupted: "已中断",
+      paused: "已暂停"
+    };
+    tasks.forEach(t => {
+      const pct = t.status === "completed" ? 100 : (t.fileSize > 0 ? Math.min(99, Math.round(t.downloaded * 100 / t.fileSize)) : 0);
+      const tr = document.createElement("tr");
+
+      const td1 = document.createElement("td");
+      const titleEl = document.createElement("div");
+      titleEl.style.fontWeight = "550";
+      titleEl.textContent = t.songTitle || "未知歌曲";
+      const subEl = document.createElement("div");
+      subEl.className = "hint";
+      subEl.textContent = (t.artist || "") + (t.album ? " · " + t.album : "");
+      td1.append(titleEl, subEl);
+
+      const td2 = document.createElement("td");
+      td2.style.whiteSpace = "nowrap";
+      td2.style.color = "var(--ink-2)";
+      td2.textContent = (PLAT_NAMES[t.platform] || t.platform) + " · " + t.quality;
+
+      const td3 = document.createElement("td");
+      const stLine = document.createElement("div");
+      stLine.style.fontVariantNumeric = "tabular-nums";
+      const sizePart = t.fileSize > 0
+        ? (t.status === "completed" ? ` · ${formatBytes(t.fileSize)}` : ` · ${formatBytes(t.downloaded)} / ${formatBytes(t.fileSize)}`)
+        : "";
+      stLine.textContent = (statusMap[t.status] || t.status) + sizePart + (t.speed ? ` (${formatSpeed(t.speed)})` : "");
+      const bar = document.createElement("div");
+      bar.className = "progress-bar";
+      bar.innerHTML = `<div class="progress-fill" style="width:${pct}%"></div>`;
+      td3.append(stLine, bar);
+      if (t.errorMsg) {
+        const err = document.createElement("div");
+        err.className = "hint";
+        err.style.color = "var(--red)";
+        err.textContent = t.errorMsg;
+        td3.appendChild(err);
+      }
+
+      const td4 = document.createElement("td");
+      td4.style.fontSize = "12px";
+      td4.style.color = "var(--ink-3)";
+      td4.style.wordBreak = "break-all";
+      td4.textContent = t.filePath || t.savePath || "-";
+
+      const td5 = document.createElement("td");
+      td5.style.whiteSpace = "nowrap";
+      if (t.status === "completed") {
+        const dlBtn = document.createElement("a");
+        dlBtn.className = "btn btn-sm btn-soft";
+        dlBtn.style.marginRight = "6px";
+        dlBtn.href = "./api/tasks/" + encodeURIComponent(t.id) + "/file";
+        dlBtn.textContent = "下载本机";
+        td5.appendChild(dlBtn);
+      }
+      if (t.status === "error" || t.status === "interrupted") {
+        const rb = document.createElement("button");
+        rb.className = "btn btn-sm btn-primary";
+        rb.style.marginRight = "6px";
+        rb.textContent = "重试";
+        rb.onclick = () => taskAction(t.id, "retry");
+        td5.appendChild(rb);
+      }
+      const db = document.createElement("button");
+      db.className = "btn btn-sm";
+      db.textContent = "移除";
+      db.onclick = () => taskAction(t.id, "remove");
+      td5.appendChild(db);
+
+      tr.append(td1, td2, td3, td4, td5);
+      tbody.appendChild(tr);
+    });
+  } catch (e) {}
+}
+
+async function taskAction(id, action) {
+  try {
+    await api("/api/tasks/" + encodeURIComponent(id) + "/" + action, { method: "POST", body: "{}" });
+    loadTasks();
+  } catch (e) { showToast(e.message); }
+}
+
+async function clearCompletedTasks() {
+  try {
+    const res = await api("/api/tasks/clear-completed", { method: "POST" });
+    await loadTasks();
+    showToast(`已清空记录（本地任务 ${res.removedTasks || 0} 条，飞牛歌单 ${res.removedFeiniuRecords || 0} 条）`);
+  } catch (e) { showToast(e.message); }
+}
+
+// =============================================================================
+// 在线搜歌
+// =============================================================================
+async function runTestSearch() {
+  const kw = document.getElementById("testKeyword").value.trim();
+  if (!kw) return;
+  const plat = document.getElementById("searchPlatformFilter").value;
+  const btn = document.getElementById("btnTestSearch");
+  btn.disabled = true;
+  btn.textContent = "搜索中...";
+  try {
+    const data = await api("/api/test/search", {
+      method: "POST",
+      body: JSON.stringify({ keyword: kw, platform: plat })
+    });
+    const tbody = document.getElementById("searchTableBody");
+    const tracks = data.tracks || [];
+    if (tracks.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--ink-3);padding:36px 0;">未搜索到相关曲目</td></tr>';
+      return;
+    }
+    renderTrackRows(tbody, tracks, false);
+  } catch (e) {
+    showToast("搜索失败: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "搜索";
+  }
+}
+
+async function triggerScan() {
+  try {
+    await api("/api/scan-library", { method: "POST" });
+    showToast("已通知飞牛音乐扫描曲库");
+  } catch (e) {
+    showToast("扫描提示: " + e.message);
+  }
+}
+
+loadInitial();
+setInterval(() => {
+  if (currentNav === "tasks") {
+    loadTasks();
+  }
+}, 2500);
+</script>
+</body>
+</html>

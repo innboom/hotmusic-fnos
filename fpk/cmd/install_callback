@@ -1,0 +1,64 @@
+#!/bin/bash
+set -uo pipefail
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "${SELF_DIR}/_common"
+
+# 若存在上次卸载或升级保留的配置备份，优先恢复
+BACKUP_KEEP="/var/lib/hotmusic-fnos-keep"
+if [ -d "${BACKUP_KEEP}" ] && [ ! -f "${DATA_DIR}/fnos-settings.json" ]; then
+    cp -a "${BACKUP_KEEP}/." "${DATA_DIR}/" 2>/dev/null || true
+fi
+
+SETTINGS_FILE="${DATA_DIR}/fnos-settings.json"
+WIZ_QUALITY="${wizard_default_quality:-臻品母带}"
+WIZ_DIR="${wizard_save_dir:-}"
+WIZ_START="${wizard_start_now:-true}"
+WIZ_CLEAR="${wizard_clear_after_download:-true}"
+
+CLEAR_BOOL="true"
+case "${WIZ_CLEAR}" in
+    false|False|FALSE|0|no)
+        CLEAR_BOOL="false"
+        ;;
+esac
+
+# 若首次安装无配置文件，生成初始 JSON（默认酷我音源，其余三家与每日推荐登录后启用）
+if [ ! -f "${SETTINGS_FILE}" ]; then
+    ESC_Q="$(printf '%s' "${WIZ_QUALITY}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    ESC_D="$(printf '%s' "${WIZ_DIR}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
+    cat > "${SETTINGS_FILE}" <<EOF
+{
+  "saveDir": "${ESC_D}",
+  "defaultQuality": "${ESC_Q}",
+  "autoDowngrade": true,
+  "enabledPlatforms": ["kuwo"],
+  "saveOnFavorite": true,
+  "saveOnPlay": false,
+  "showSourcePrefix": true,
+  "namingTemplate": "{song} - {artist}",
+  "artistSeparator": "、",
+  "writeMetadata": true,
+  "downloadLrc": false,
+  "duplicateStrategy": "cancel",
+  "maxConcurrent": 3,
+  "searchLimitPerPlatform": 15,
+  "dailyRecommendEnabled": true,
+  "dailyRecommendPlatform": "",
+  "enableDownloadPlaylist": true,
+  "saveOnAddToPlaylist": false,
+  "clearAfterDownload": ${CLEAR_BOOL}
+}
+EOF
+fi
+
+write_systemd_unit
+
+case "${WIZ_START}" in
+    true|True|TRUE|1|yes)
+        bash "${SELF_DIR}/main" start
+        ;;
+    *)
+        ;;
+esac
+
+exit 0

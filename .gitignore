@@ -1,0 +1,29 @@
+# Rust build outputs & local cross-compile helpers
+/target/
+crates/*/target/
+libs/*/target/
+**/*.rs.bk
+
+# Packaged FPK installers & compiled Linux binary (publish via GitHub Releases)
+*.fpk
+fpk/app/bin/hotmusic-fnos
+
+# Runtime data, settings, credentials, logs, sockets
+data/
+fnos-settings.json
+*-credentials.json
+tasks.json
+track-registry.json
+playlist-extras.json
+daily-recommend-cache.json
+stream-cache/
+*.log
+*.sock
+.env
+.env.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

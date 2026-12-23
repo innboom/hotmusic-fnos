@@ -1,0 +1,493 @@
+use std::sync::{Arc, Mutex};
+
+use tokio::sync::Mutex as AsyncMutex;
+
+use super::contract::{TaskRecord, TaskStatus};
+
+/// 任务记录的持久化端口。实现可以是 Tauri Store 或普通 JSON 文件。
+pub trait TaskRepository: Send + Sync {
+    fn load(&self) -> Result<Vec<TaskRecord>, String>;
+    fn save(&self, tasks: &[TaskRecord]) -> Result<(), String>;
+}
+
+/// 任务状态输出端口。传输层负责把完整记录推送给自己的订阅者。
+pub trait TaskEventSink: Send + Sync {
+    fn updated(&self, task: TaskRecord);
+    fn removed(&self, task_id: &str);
+}
+
+/// Rust 持有任务记录和状态流转；前端通过快照及事件维护只读投影。
+/// 所有持久化写入集中在这里，避免窗口关闭后任务状态丢失。
+pub struct TaskState {
+    repository: Arc<dyn TaskRepository>,
+    events: Arc<dyn TaskEventSink>,
+    tasks: Mutex<Vec<TaskRecord>>,
+    // 串行化创建、重试和删除，防止并发任务抢占同一个下载路径。
+    pub creation_lock: AsyncMutex<()>,
+}
+
+impl TaskState {
+    pub fn load(
+        repository: Arc<dyn TaskRepository>,
+        events: Arc<dyn TaskEventSink>,
+    ) -> Result<Self, String> {
+        let mut tasks = repository.load()?;
+
+        // 进程重启后下载器上下文已经不存在，未完成的任务要进入独立的中断状态。
+        // 用户显式恢复时，服务会核对磁盘上的续传位置并重建下载器上下文。
+        let mut changed = false;
+        for task in &mut tasks {
+            if matches!(
+                task.status,
+                TaskStatus::Waiting
+                    | TaskStatus::Downloading
+                    | TaskStatus::Processing
+                    | TaskStatus::Paused
+            ) {
+                task.status = TaskStatus::Interrupted;
+                task.error_msg = None;
+                task.speed = None;
+                task.downloaded = 0;
+                changed = true;
+            }
+        }
+        if changed {
+            // 启动恢复的写盘失败不应阻断窗口打开。内存仍标记为中断，后续
+            // 用户操作通过仓库报告写入错误；只读恢复模式不会覆盖原始数据。
+            if let Err(error) = repository.save(&tasks) {
+                log::warn!("保存启动恢复的任务状态失败: {error}");
+            }
+        }
+        Ok(Self {
+            repository,
+            events,
+            tasks: Mutex::new(tasks),
+            creation_lock: AsyncMutex::new(()),
+        })
+    }
+
+    pub fn list(&self) -> Vec<TaskRecord> {
+        self.tasks.lock().unwrap().clone()
+    }
+
+    pub fn get(&self, id: &str) -> Option<TaskRecord> {
+        self.tasks
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|t| t.id == id)
+            .cloned()
+    }
+
+    pub fn path_reserved(&self, path: &str) -> bool {
+        self.path_reserved_except(path, "")
+    }
+
+    pub fn path_reserved_except(&self, path: &str, except_id: &str) -> bool {
+        // 磁盘文件尚未出现时，排队中的任务也已经占用了目标路径。
+        self.tasks.lock().unwrap().iter().any(|task| {
+            task.id != except_id
+                && task.status != TaskStatus::Completed
+                && task.save_path.as_deref() == Some(path)
+        })
+    }
+
+    pub fn insert(&self, task: TaskRecord) -> Result<(), String> {
+        let mut tasks = self.tasks.lock().unwrap();
+        if tasks.iter().any(|t| t.id == task.id) {
+            return Err("任务 ID 已存在".into());
+        }
+        tasks.push(task.clone());
+        // 先写盘再广播：前端收到事件时，重新加载得到的必须是同一份状态。
+        // 写盘失败则回滚内存，避免出现只能在当前窗口看到的“幽灵任务”。
+        if let Err(e) = self.persist(&tasks) {
+            tasks.pop();
+            return Err(e);
+        }
+        self.events.updated(task);
+        drop(tasks);
+        Ok(())
+    }
+
+    pub fn update(
+        &self,
+        id: &str,
+        persist: bool,
+        change: impl FnOnce(&mut TaskRecord),
+    ) -> Result<TaskRecord, String> {
+        let mut tasks = self.tasks.lock().unwrap();
+        let index = tasks.iter().position(|t| t.id == id).ok_or("任务不存在")?;
+        let old = tasks[index].clone();
+        change(&mut tasks[index]);
+        if persist {
+            // 稳定的状态变化必须落盘；高频进度则由调用方选择只更新内存。
+            if let Err(e) = self.persist(&tasks) {
+                tasks[index] = old;
+                return Err(e);
+            }
+        }
+        let task = tasks[index].clone();
+        self.events.updated(task.clone());
+        drop(tasks);
+        Ok(task)
+    }
+
+    pub fn remove(&self, id: &str) -> Result<(), String> {
+        let mut tasks = self.tasks.lock().unwrap();
+        let index = tasks.iter().position(|t| t.id == id).ok_or("任务不存在")?;
+        let old = tasks.remove(index);
+        // 删除失败时恢复原位置，任务列表与磁盘保持一致。
+        if let Err(e) = self.persist(&tasks) {
+            tasks.insert(index, old);
+            return Err(e);
+        }
+        self.events.removed(id);
+        drop(tasks);
+        Ok(())
+    }
+
+    /// 批量状态变更只持久化一次，保存失败时恢复整批且不广播。
+    pub fn update_many(
+        &self,
+        ids: &[String],
+        mut change: impl FnMut(&mut TaskRecord) -> bool,
+    ) -> Result<Vec<TaskRecord>, String> {
+        let ids: std::collections::HashSet<_> = ids.iter().collect();
+        let mut tasks = self.tasks.lock().unwrap();
+        let old = tasks.clone();
+        let mut changed = Vec::new();
+        for task in tasks.iter_mut().filter(|task| ids.contains(&task.id)) {
+            if change(task) {
+                changed.push(task.clone());
+            }
+        }
+        if !changed.is_empty() {
+            if let Err(error) = self.persist(&tasks) {
+                *tasks = old;
+                return Err(error);
+            }
+            for task in &changed {
+                self.events.updated(task.clone());
+            }
+        }
+        Ok(changed)
+    }
+
+    pub fn remove_many(&self, ids: &[String]) -> Result<usize, String> {
+        let ids: std::collections::HashSet<_> = ids.iter().collect();
+        let mut tasks = self.tasks.lock().unwrap();
+        let old = tasks.clone();
+        let removed: Vec<_> = tasks
+            .iter()
+            .filter(|task| ids.contains(&task.id))
+            .map(|task| task.id.clone())
+            .collect();
+        if !removed.is_empty() {
+            tasks.retain(|task| !ids.contains(&task.id));
+            if let Err(error) = self.persist(&tasks) {
+                *tasks = old;
+                return Err(error);
+            }
+            for id in &removed {
+                self.events.removed(id);
+            }
+        }
+        Ok(removed.len())
+    }
+
+    fn persist(&self, tasks: &[TaskRecord]) -> Result<(), String> {
+        self.repository.save(tasks)
+    }
+
+    pub fn progress(&self, id: &str, downloaded: u64, total: u64, speed: u64) {
+        let mut tasks = self.tasks.lock().unwrap();
+        let Some(index) = tasks.iter().position(|task| task.id == id) else {
+            return;
+        };
+        // 迟到的进度事件不得改写已结束、等待恢复或正在处理元数据的任务。
+        if matches!(
+            tasks[index].status,
+            TaskStatus::Completed
+                | TaskStatus::Error
+                | TaskStatus::Interrupted
+                | TaskStatus::Processing
+        ) {
+            return;
+        }
+        // 仓库每次保存都会重新写入整张任务表。进度事件很频繁，
+        // 所以仅在首次进度触发 Waiting -> Downloading 时持久化；
+        // 后续 downloaded/speed 更新内存和前端投影，不做每片段整表写盘。
+        let needs_persist = tasks[index].status == TaskStatus::Waiting;
+        let previous = tasks[index].clone();
+        {
+            let task = &mut tasks[index];
+            task.downloaded = downloaded;
+            task.file_size = total;
+            task.speed = Some(speed);
+            if task.status == TaskStatus::Waiting {
+                task.status = TaskStatus::Downloading;
+            }
+            task.error_msg = None;
+        }
+        if needs_persist {
+            if let Err(e) = self.persist(&tasks) {
+                tasks[index] = previous;
+                log::warn!("更新下载进度失败 {id}: {e}");
+                return;
+            }
+        }
+        self.events.updated(tasks[index].clone());
+    }
+
+    pub fn file_complete(&self, id: &str) {
+        // 文件传输结束后还有元数据等收尾操作，不能提前标记为 Completed。
+        if let Err(e) = self.update(id, true, |task| {
+            task.status = TaskStatus::Processing;
+            task.downloaded = task.file_size;
+            task.speed = None;
+        }) {
+            log::warn!("更新任务处理状态失败 {id}: {e}");
+        }
+    }
+
+    pub fn completed(&self, id: &str, path: &str) {
+        // 只有收尾成功后才记录最终文件路径，供“打开文件位置”和删除文件使用。
+        if let Err(e) = self.update(id, true, |task| {
+            task.status = TaskStatus::Completed;
+            task.file_path = Some(path.to_string());
+            task.downloaded = task.file_size;
+            task.speed = None;
+            task.error_msg = None;
+        }) {
+            log::warn!("更新任务完成状态失败 {id}: {e}");
+        }
+    }
+
+    pub fn failed(&self, id: &str, message: &str, offset: Option<u64>) {
+        // offset 来自下载器时优先使用；缺省时保留现有进度，重试时再核对实际文件。
+        if let Err(e) = self.update(id, true, |task| {
+            task.status = TaskStatus::Error;
+            task.error_msg = Some(message.to_string());
+            task.speed = None;
+            if let Some(offset) = offset {
+                task.downloaded = offset;
+            }
+        }) {
+            log::warn!("更新任务错误状态失败 {id}: {e}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    use super::*;
+
+    struct MemoryRepository {
+        rows: Mutex<Vec<TaskRecord>>,
+        saves: AtomicUsize,
+        fail_save: AtomicBool,
+    }
+
+    impl MemoryRepository {
+        fn new(rows: Vec<TaskRecord>) -> Self {
+            Self {
+                rows: Mutex::new(rows),
+                saves: AtomicUsize::new(0),
+                fail_save: AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl TaskRepository for MemoryRepository {
+        fn load(&self) -> Result<Vec<TaskRecord>, String> {
+            Ok(self.rows.lock().unwrap().clone())
+        }
+
+        fn save(&self, tasks: &[TaskRecord]) -> Result<(), String> {
+            if self.fail_save.load(Ordering::SeqCst) {
+                return Err("模拟写盘失败".into());
+            }
+            *self.rows.lock().unwrap() = tasks.to_vec();
+            self.saves.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordedEvents(Mutex<Vec<String>>);
+
+    impl TaskEventSink for RecordedEvents {
+        fn updated(&self, task: TaskRecord) {
+            self.0.lock().unwrap().push(format!("updated:{}", task.id));
+        }
+
+        fn removed(&self, task_id: &str) {
+            self.0.lock().unwrap().push(format!("removed:{task_id}"));
+        }
+    }
+
+    fn task(status: TaskStatus) -> TaskRecord {
+        let mut task: TaskRecord = serde_json::from_value(serde_json::json!({
+            "id": "task-1", "platform": "qqmusic", "songId": 1, "songMid": "mid",
+            "songTitle": "歌曲", "artist": "歌手", "album": "专辑",
+            "filename": "song.mp3", "quality": "320kmp3", "status": "waiting",
+            "fileSize": 100, "downloaded": 0, "retryCount": 0, "addedAt": 1
+        }))
+        .unwrap();
+        task.status = status;
+        task
+    }
+
+    #[test]
+    fn bulk_mutations_save_once_and_roll_back_without_events_on_failure() {
+        let records = (0..50)
+            .map(|index| {
+                let mut record = task(TaskStatus::Error);
+                record.id = format!("bulk-{index}");
+                record
+            })
+            .collect::<Vec<_>>();
+        let ids = records
+            .iter()
+            .map(|task| task.id.clone())
+            .collect::<Vec<_>>();
+        let repository = Arc::new(MemoryRepository::new(records));
+        let events = Arc::new(RecordedEvents::default());
+        let state = TaskState::load(repository.clone(), events.clone()).unwrap();
+        repository.fail_save.store(true, Ordering::SeqCst);
+        assert!(state
+            .update_many(&ids, |task| {
+                task.status = TaskStatus::Paused;
+                true
+            })
+            .is_err());
+        assert!(state
+            .list()
+            .iter()
+            .all(|task| task.status == TaskStatus::Error));
+        assert!(events.0.lock().unwrap().is_empty());
+        repository.fail_save.store(false, Ordering::SeqCst);
+        assert_eq!(
+            state
+                .update_many(&ids, |task| {
+                    task.status = TaskStatus::Paused;
+                    true
+                })
+                .unwrap()
+                .len(),
+            50
+        );
+        assert_eq!(repository.saves.load(Ordering::SeqCst), 1);
+        repository.fail_save.store(true, Ordering::SeqCst);
+        assert!(state.remove_many(&ids).is_err());
+        assert_eq!(state.list().len(), 50);
+        assert_eq!(events.0.lock().unwrap().len(), 50);
+        repository.fail_save.store(false, Ordering::SeqCst);
+        assert_eq!(state.remove_many(&ids).unwrap(), 50);
+        assert_eq!(repository.saves.load(Ordering::SeqCst), 2);
+        assert_eq!(events.0.lock().unwrap().len(), 100);
+        assert!(state.list().is_empty());
+    }
+
+    #[test]
+    fn restart_marks_interrupted_tasks_and_saves_without_emitting() {
+        let active = [
+            TaskStatus::Waiting,
+            TaskStatus::Downloading,
+            TaskStatus::Paused,
+            TaskStatus::Processing,
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, status)| {
+            let mut record = task(status);
+            record.id = format!("task-{index}");
+            record.retry_count = 2;
+            record
+        })
+        .collect();
+        let repository = Arc::new(MemoryRepository::new(active));
+        let events = Arc::new(RecordedEvents::default());
+
+        let state = TaskState::load(repository.clone(), events.clone()).unwrap();
+
+        for record in state.list() {
+            assert_eq!(record.status, TaskStatus::Interrupted);
+            assert_eq!(record.error_msg, None);
+            assert_eq!(record.retry_count, 2);
+        }
+        assert_eq!(repository.saves.load(Ordering::SeqCst), 1);
+        assert!(events.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn restart_still_loads_interrupted_tasks_when_storage_is_read_only() {
+        let repository = Arc::new(MemoryRepository::new(vec![task(TaskStatus::Waiting)]));
+        repository.fail_save.store(true, Ordering::SeqCst);
+        let events = Arc::new(RecordedEvents::default());
+        let state = TaskState::load(repository.clone(), events.clone()).unwrap();
+
+        assert_eq!(state.list()[0].status, TaskStatus::Interrupted);
+        assert_eq!(
+            repository.rows.lock().unwrap()[0].status,
+            TaskStatus::Waiting
+        );
+        assert!(events.0.lock().unwrap().is_empty());
+        let mut new_task = task(TaskStatus::Completed);
+        new_task.id = "new-task".into();
+        assert!(state.insert(new_task).is_err());
+        assert_eq!(state.list().len(), 1);
+    }
+
+    #[test]
+    fn restart_keeps_existing_terminal_states() {
+        let mut ordinary_error = task(TaskStatus::Error);
+        ordinary_error.error_msg = Some("网络连接失败".into());
+        let mut completed = task(TaskStatus::Completed);
+        completed.id = "task-2".into();
+        let mut interrupted = task(TaskStatus::Interrupted);
+        interrupted.id = "task-3".into();
+        let repository = Arc::new(MemoryRepository::new(vec![
+            ordinary_error,
+            completed,
+            interrupted,
+        ]));
+        let state =
+            TaskState::load(repository.clone(), Arc::new(RecordedEvents::default())).unwrap();
+
+        assert_eq!(state.list()[0].status, TaskStatus::Error);
+        assert_eq!(state.list()[1].status, TaskStatus::Completed);
+        assert_eq!(state.list()[2].status, TaskStatus::Interrupted);
+        assert_eq!(repository.saves.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn failed_save_rolls_back_and_does_not_emit() {
+        let repository = Arc::new(MemoryRepository::new(Vec::new()));
+        let events = Arc::new(RecordedEvents::default());
+        let state = TaskState::load(repository.clone(), events.clone()).unwrap();
+        repository.fail_save.store(true, Ordering::SeqCst);
+
+        assert!(state.insert(task(TaskStatus::Waiting)).is_err());
+        assert!(state.list().is_empty());
+        assert!(events.0.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn progress_persists_only_the_first_state_transition() {
+        let repository = Arc::new(MemoryRepository::new(Vec::new()));
+        let events = Arc::new(RecordedEvents::default());
+        let state = TaskState::load(repository.clone(), events.clone()).unwrap();
+        state.insert(task(TaskStatus::Waiting)).unwrap();
+
+        state.progress("task-1", 10, 100, 5);
+        state.progress("task-1", 20, 100, 5);
+
+        assert_eq!(state.list()[0].downloaded, 20);
+        assert_eq!(repository.saves.load(Ordering::SeqCst), 2);
+        assert_eq!(repository.rows.lock().unwrap()[0].downloaded, 10);
+        assert_eq!(events.0.lock().unwrap().len(), 3);
+    }
+}

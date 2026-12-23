@@ -1,0 +1,16 @@
+{
+    ".url": {
+        "hotmusic-fnos.main": {
+            "title": "HotMusic 无损设置",
+            "desc": "弹窗选目录 / 音源筛选 / 每日推荐 / 无损下载",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "http",
+            "port": "",
+            "url": "/app/hotmusic-fnos/",
+            "allUsers": false,
+            "gatewaySocket": "hotmusic-fnos.sock",
+            "gatewayPrefix": "/app/hotmusic-fnos"
+        }
+    }
+}

@@ -1,0 +1,40 @@
+#!/bin/bash
+set -uo pipefail
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "${SELF_DIR}/_common"
+
+case "${1:-}" in
+    start)
+        write_systemd_unit
+        systemctl enable "${UNIT}" >> "${LOG_FILE}" 2>&1 || true
+        if ! systemctl restart "${UNIT}" >> "${LOG_FILE}" 2>&1; then
+            hotmusic_fail "启动服务失败，请检查 ${LOG_FILE}"
+        fi
+        # 兼容部分 fnOS 版本从 target 目录寻址 gatewaySocket
+        if [ -n "${TRIM_APPDEST:-}" ] && [ "${TRIM_APPDEST}" != "${APP_ROOT}" ]; then
+            ln -sf "${GATEWAY_SOCK}" "${TRIM_APPDEST}/hotmusic-fnos.sock" 2>/dev/null || true
+        fi
+        if [ -d "${APP_ROOT}/target" ] && [ "$(readlink -f "${APP_ROOT}/target" 2>/dev/null)" != "$(readlink -f "${APP_ROOT}" 2>/dev/null)" ]; then
+            ln -sf "${GATEWAY_SOCK}" "${APP_ROOT}/target/hotmusic-fnos.sock" 2>/dev/null || true
+        fi
+        exit 0
+        ;;
+    stop)
+        systemctl stop "${UNIT}" >> "${LOG_FILE}" 2>&1 || true
+        systemctl disable "${UNIT}" >> "${LOG_FILE}" 2>&1 || true
+        if [ -n "${BIN_PATH}" ]; then
+            "${BIN_PATH}" restore --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket >> "${LOG_FILE}" 2>&1 || true
+        fi
+        rm -f "${GATEWAY_SOCK}" 2>/dev/null || true
+        exit 0
+        ;;
+    status)
+        if systemctl is-active --quiet "${UNIT}"; then
+            exit 0
+        fi
+        exit 3
+        ;;
+    *)
+        exit 1
+        ;;
+esac

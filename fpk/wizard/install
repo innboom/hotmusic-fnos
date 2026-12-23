@@ -1,0 +1,59 @@
+[
+    {
+        "stepTitle": "下载设置与服务初始化",
+        "items": [
+            {
+                "type": "tips",
+                "helpText": "默认启用酷我免登录无损音源；安装后打开桌面「HotMusic 无损设置」，可在「音源认证」中扫码登录网易云、QQ 音乐、酷狗音乐，再按需配置搜索音源与每日推荐。"
+            },
+            {
+                "type": "radio",
+                "field": "wizard_default_quality",
+                "label": "默认下载音质（缺失时自动降级到次高无损）",
+                "initValue": "臻品母带",
+                "options": [
+                    {
+                        "label": "臻品母带 / 超清母带（24bit/192kHz 母带级，自动降级 Hi-Res / FLAC）",
+                        "value": "臻品母带"
+                    },
+                    {
+                        "label": "Hi-Res 高解析无损（24bit/96kHz FLAC）",
+                        "value": "hires"
+                    },
+                    {
+                        "label": "FLAC 标准无损（16bit/44.1kHz）",
+                        "value": "flac"
+                    },
+                    {
+                        "label": "320k MP3（高品质有损）",
+                        "value": "320kmp3"
+                    }
+                ],
+                "rules": [
+                    {
+                        "required": true,
+                        "message": "请选择默认下载音质"
+                    }
+                ]
+            },
+            {
+                "type": "text",
+                "field": "wizard_save_dir",
+                "label": "下载目录（建议留空，自动探测飞牛音乐曲库目录；安装后可在设置内弹窗选择文件夹）",
+                "initValue": ""
+            },
+            {
+                "type": "switch",
+                "field": "wizard_clear_after_download",
+                "label": "下载完成后自动清空记录（同步清空飞牛音乐「⬇ 下载无损到曲库」歌单记录）",
+                "initValue": "true"
+            },
+            {
+                "type": "switch",
+                "field": "wizard_start_now",
+                "label": "安装完成后立即启动并接管飞牛音乐",
+                "initValue": "true"
+            }
+        ]
+    }
+]

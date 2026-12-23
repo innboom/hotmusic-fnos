@@ -1,0 +1,52 @@
+#!/bin/bash
+set -uo pipefail
+
+APPNAME="hotmusic-fnos"
+UNIT="hotmusic-fnos.service"
+UNIT_FILE="/etc/systemd/system/${UNIT}"
+APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+BIN_PATH=""
+for _cand in "${TRIM_APPDEST:-}/bin/hotmusic-fnos" "${APP_ROOT}/target/bin/hotmusic-fnos" "${APP_ROOT}/app/bin/hotmusic-fnos" "${APP_ROOT}/bin/hotmusic-fnos"; do
+    if [ -n "${_cand}" ] && [ -f "${_cand}" ]; then
+        chmod +x "${_cand}" 2>/dev/null || true
+        BIN_PATH="$(cd "$(dirname "${_cand}")" && pwd)/hotmusic-fnos"
+        break
+    fi
+done
+unset _cand
+
+DATA_DIR="${TRIM_PKGVAR:-${APP_ROOT}/var}"
+mkdir -p "${DATA_DIR}" 2>/dev/null || true
+GATEWAY_SOCK="${APP_ROOT}/hotmusic-fnos.sock"
+LOG_FILE="${DATA_DIR}/hotmusic-fnos.log"
+
+hotmusic_fail() {
+    if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+        echo "$1" > "${TRIM_TEMP_LOGFILE}" 2>/dev/null || true
+    fi
+    echo "[hotmusic-fnos] $1" >&2
+    exit 1
+}
+
+write_systemd_unit() {
+    [ -n "${BIN_PATH}" ] || hotmusic_fail "未找到主程序二进制文件 hotmusic-fnos"
+    cat > "${UNIT_FILE}" <<EOF
+[Unit]
+Description=HotMusic Lossless Extension for Feiniu Music
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=${DATA_DIR}
+ExecStart=${BIN_PATH} serve --data-dir ${DATA_DIR} --gateway-sock ${GATEWAY_SOCK} --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket
+ExecStopPost=-${BIN_PATH} restore --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload >> "${LOG_FILE}" 2>&1 || true
+}

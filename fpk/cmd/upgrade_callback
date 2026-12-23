@@ -1,0 +1,13 @@
+#!/bin/bash
+set -uo pipefail
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "${SELF_DIR}/_common"
+
+BACKUP_UPG="/tmp/hotmusic-fnos-upgrade-bak"
+if [ -d "${BACKUP_UPG}" ]; then
+    cp -a "${BACKUP_UPG}/." "${DATA_DIR}/" 2>/dev/null || true
+    rm -rf "${BACKUP_UPG}" 2>/dev/null || true
+fi
+
+bash "${SELF_DIR}/main" start
+exit 0

@@ -1,0 +1,30 @@
+[package]
+name = "hotmusic-fnos"
+version = "1.2.2"
+edition = "2021"
+rust-version = "1.77.2"
+license = "Apache-2.0"
+description = "基于 HotDownloader 核心的飞牛音乐 (fnOS trim.music) 原生高音质音源扩展与落盘服务"
+
+[dependencies]
+hotdownloader-core = { path = "../hotdownloader-core" }
+umc_qmc = { path = "../../libs/um_crypto/um_crypto/qmc" }
+base64 = "0.23.1"
+bytes = "1.12.1"
+futures-util = "0.3.33"
+http-body-util = "0.1.5"
+hyper = { version = "1.11.1", features = ["http1", "client", "server"] }
+hyper-util = { version = "0.1.20", features = ["http1", "client", "client-legacy", "server", "tokio"] }
+log = "0.4"
+md-5 = "0.10.6"
+once_cell = "1.21.4"
+rand = "0.9.5"
+regex = "1.13.1"
+reqwest = { version = "0.12", features = ["stream", "json", "rustls-tls", "gzip"], default-features = false }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.53.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+url = "2.5"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

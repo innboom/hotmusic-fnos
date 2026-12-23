@@ -1,0 +1,579 @@
+//! 飞牛音乐 (`trim.music`) 代理协议与桌面网关设置接口端到端集成测试。
+
+use std::convert::Infallible;
+use std::sync::Arc;
+
+use bytes::Bytes;
+use hotdownloader_core::task::contract::QualityItem;
+use hotmusic_fnos::admin_api::handle_admin_request;
+use hotmusic_fnos::fnmusic_proxy::{handle_proxy_request, serve_local_file_with_range};
+use hotmusic_fnos::recommend::{
+    today_date_cn, DailyRecommendBundle, DAILY_PLAYLIST_GUID, DOWNLOAD_PLAYLIST_GUID,
+};
+use hotmusic_fnos::registry::{make_disguised_guid, OnlineTrackEntry};
+use hotmusic_fnos::runtime::AppRuntime;
+use hotmusic_fnos::upstream::{UpstreamClient, UpstreamEndpoint};
+use http_body_util::{BodyExt, Full};
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response, StatusCode};
+use hyper_util::rt::TokioIo;
+use serde_json::{json, Value};
+use tokio::net::{TcpListener, TcpStream};
+
+async fn spawn_mock_trim_music() -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    tokio::spawn(async move {
+        loop {
+            let Ok((stream, _)) = listener.accept().await else {
+                break;
+            };
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(|req: Request<hyper::body::Incoming>| async move {
+                    let path = req.uri().path().to_string();
+                    let payload = if path.starts_with("/music/api/v1/search/track") {
+                        json!({
+                            "code": 0,
+                            "msg": "ok",
+                            "data": {
+                                "list": [{
+                                    "guid": "11112222333344445555666677778888",
+                                    "title": "本地曲库已有歌曲",
+                                    "artist": "本地歌手"
+                                }],
+                                "total": 1
+                            }
+                        })
+                    } else if path == "/music/api/v1/shared-library/scan"
+                        || path == "/music/api/v1/shared-library/scan-all"
+                    {
+                        json!({ "code": 0, "msg": "scan_ok", "data": {} })
+                    } else if path.starts_with("/music/api/v1/playlist/list") {
+                        json!({
+                            "code": 0,
+                            "msg": "ok",
+                            "data": {
+                                "list": [{
+                                    "guid": "aaaa1111bbbb2222cccc3333dddd4444",
+                                    "name": "car",
+                                    "trackCount": 1
+                                }],
+                                "total": 1
+                            }
+                        })
+                    } else if path.starts_with("/music/api/v1/track/playlist-detail/list") {
+                        json!({
+                            "code": 0,
+                            "msg": "ok",
+                            "data": {
+                                "list": [{
+                                    "guid": "11112222333344445555666677778888",
+                                    "title": "本地车载曲目"
+                                }],
+                                "total": 1
+                            }
+                        })
+                    } else if path == "/music/api/v1/favorite-track/list" {
+                        json!({ "code": 0, "msg": "ok", "data": { "list": [], "total": 0 } })
+                    } else {
+                        json!({ "code": 0, "msg": "upstream_passthrough", "path": path })
+                    };
+                    let bytes = serde_json::to_vec(&payload).unwrap();
+                    Ok::<_, Infallible>(
+                        Response::builder()
+                            .status(StatusCode::OK)
+                            .header("content-type", "application/json")
+                            .body(Full::new(Bytes::from(bytes)))
+                            .unwrap(),
+                    )
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(io, svc)
+                    .await;
+            });
+        }
+    });
+    addr
+}
+
+async fn send_http(addr: &str, method: Method, uri: &str, body: Option<Value>, extra_hdr: Option<(&str, &str)>) -> (StatusCode, Value) {
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let io = TokioIo::new(stream);
+    let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await.unwrap();
+    tokio::spawn(async move {
+        let _ = conn.await;
+    });
+    let raw = body.map(|v| serde_json::to_vec(&v).unwrap()).unwrap_or_default();
+    let mut builder = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("host", "localhost");
+    if !raw.is_empty() {
+        builder = builder
+            .header("content-type", "application/json")
+            .header("content-length", raw.len().to_string());
+    }
+    if let Some((k, v)) = extra_hdr {
+        builder = builder.header(k, v);
+    }
+    let req = builder.body(Full::new(Bytes::from(raw))).unwrap();
+    let resp = sender.send_request(req).await.unwrap();
+    let status = resp.status();
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    let val = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
+    (status, val)
+}
+
+#[tokio::test]
+async fn admin_settings_and_fnmusic_proxy_contract_work_end_to_end() {
+    let tmp_root = std::env::temp_dir().join(format!("hotmusic_fnos_test_{:x}", rand::random::<u64>()));
+    let data_dir = tmp_root.join("data");
+    let custom_save_dir = tmp_root.join("nas_music_lib");
+    std::fs::create_dir_all(&custom_save_dir).unwrap();
+
+    let upstream_addr = spawn_mock_trim_music().await;
+    let upstream = Arc::new(UpstreamClient::new(Some(UpstreamEndpoint::Tcp(upstream_addr))));
+    let runtime = AppRuntime::start(data_dir.clone(), upstream).unwrap();
+
+    // 启动代理与管理测试服务
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap().to_string();
+    let rt_p = runtime.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = proxy_listener.accept().await else { break };
+            let rt_c = rt_p.clone();
+            tokio::spawn(async move {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(s), service_fn(move |r| handle_proxy_request(r, rt_c.clone())))
+                    .await;
+            });
+        }
+    });
+
+    let admin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin_addr = admin_listener.local_addr().unwrap().to_string();
+    let rt_a = runtime.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = admin_listener.accept().await else { break };
+            let rt_c = rt_a.clone();
+            tokio::spawn(async move {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(s), service_fn(move |r| handle_admin_request(r, rt_c.clone())))
+                    .await;
+            });
+        }
+    });
+
+    // 1. 验证初始默认状态：默认音源仅为酷我，每日推荐未登录三家前为空且不注入飞牛歌单，下载后自动清空记录默认开启
+    let (st_init, init_cfg) = send_http(
+        &admin_addr,
+        Method::GET,
+        "/app/hotmusic-fnos/api/settings",
+        None,
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_init, StatusCode::OK);
+    assert_eq!(init_cfg["settings"]["enabledPlatforms"], json!(["kuwo"]));
+    assert_eq!(init_cfg["settings"]["dailyRecommendPlatform"], "");
+    assert_eq!(init_cfg["settings"]["clearAfterDownload"], true);
+
+    let save_dir_str = custom_save_dir.to_string_lossy().to_string();
+
+    // 未认证登录网易云前，尝试启用网易云搜索或选为每日推荐均应被 400 拒绝
+    let (st_unauth_src, _) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(json!({
+            "saveDir": save_dir_str,
+            "enabledPlatforms": ["netease"]
+        })),
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_unauth_src, StatusCode::BAD_REQUEST);
+
+    // 每日推荐只允许三家，选酷我也应被 400 拒绝
+    let (st_kuwo_daily, _) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(json!({
+            "saveDir": save_dir_str,
+            "enabledPlatforms": ["kuwo"],
+            "dailyRecommendPlatform": "kuwo"
+        })),
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_kuwo_daily, StatusCode::BAD_REQUEST);
+
+    // 未登录三家前，飞牛歌单列表不应出现每日推荐空歌单
+    let (_, plist_before_auth) = send_http(
+        &proxy_addr,
+        Method::GET,
+        "/music/api/v1/playlist/list",
+        None,
+        None,
+    )
+    .await;
+    let before_guids: Vec<&str> = plist_before_auth["data"]["list"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|v| v["guid"].as_str())
+        .collect();
+    assert!(!before_guids.contains(&DAILY_PLAYLIST_GUID));
+
+    // 模拟网易云完成认证登录（写入含 MUSIC_U 的凭据文件）
+    std::fs::write(
+        data_dir.join("netease-credentials.json"),
+        r#"{"cookie":"MUSIC_U=test_authenticated_token"}"#,
+    )
+    .unwrap();
+
+    // 认证后，配置单一/多音源及选定网易云每日推荐均可正常保存（此处暂将 clearAfterDownload 设为 false 以便后续验证手动同步清空）
+    let (st, updated) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(json!({
+            "saveDir": save_dir_str,
+            "defaultQuality": "flac",
+            "autoDowngrade": true,
+            "clearAfterDownload": false,
+            "enabledPlatforms": ["netease"],
+            "saveOnFavorite": true,
+            "saveOnPlay": false,
+            "enableDownloadPlaylist": true,
+            "saveOnAddToPlaylist": false,
+            "dailyRecommendEnabled": true,
+            "dailyRecommendPlatform": "netease",
+            "showSourcePrefix": true,
+            "namingTemplate": "{artist} - {song}",
+            "writeMetadata": true,
+            "downloadLrc": true,
+            "duplicateStrategy": "cancel",
+            "maxConcurrent": 4
+        })),
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(updated["settings"]["defaultQuality"], "flac");
+    assert_eq!(updated["settings"]["saveDir"], save_dir_str);
+    assert_eq!(updated["settings"]["enabledPlatforms"], json!(["netease"]));
+    assert_eq!(updated["settings"]["dailyRecommendPlatform"], "netease");
+    assert_eq!(updated["settings"]["saveOnPlay"], false);
+    assert_eq!(updated["settings"]["clearAfterDownload"], false);
+
+    // 非管理员请求管理接口应被 403 拦截
+    let (st_forbidden, _) = send_http(
+        &admin_addr,
+        Method::GET,
+        "/app/hotmusic-fnos/api/settings",
+        None,
+        Some(("x-trim-isadmin", "false")),
+    )
+    .await;
+    assert_eq!(st_forbidden, StatusCode::FORBIDDEN);
+
+    // 2. 注入一首模拟在线曲目到注册表，验证飞牛音乐 metadata / 收藏 / 本地曲目透传契约
+    let guid = make_disguised_guid("kuwo", "998877");
+    runtime.registry.upsert_many([OnlineTrackEntry {
+        guid: guid.clone(),
+        platform: "kuwo".into(),
+        song_id: 998877,
+        song_mid: "998877".into(),
+        media_mid: "998877".into(),
+        title: "测试无损曲目".into(),
+        artist: "测试歌手".into(),
+        artists: vec![],
+        album: "测试专辑".into(),
+        duration_s: 240,
+        cover_url: String::new(),
+        qualities: vec![QualityItem {
+            quality: "臻品母带".into(),
+            filename: "20900.mflac".into(),
+            size: 88_000_000,
+        }],
+        top_quality: "臻品母带".into(),
+        is_favorite: false,
+        saved_path: None,
+        updated_at: 1000,
+    }]);
+
+    // 在线 GUID 元数据应直接由扩展构造（含 genres 数组与 album 对象）
+    let (st_meta, meta_json) = send_http(
+        &proxy_addr,
+        Method::GET,
+        &format!("/music/api/v1/track/metadata?guid={guid}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_meta, StatusCode::OK);
+    assert_eq!(meta_json["code"], 0);
+    assert_eq!(meta_json["data"]["track"]["title"], "测试无损曲目");
+    assert!(meta_json["data"]["track"]["genres"].is_array());
+    assert!(meta_json["data"]["track"]["album"].is_object());
+
+    // 官方本地曲目 GUID 请求应 100% 无损透传给上游 trim-music
+    let (st_local, local_json) = send_http(
+        &proxy_addr,
+        Method::GET,
+        "/music/api/v1/track/metadata?guid=11112222333344445555666677778888",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_local, StatusCode::OK);
+    assert_eq!(local_json["msg"], "upstream_passthrough");
+
+    // 播放队列批量添加（无 playlistGUID）对在线曲目平滑返回成功且不创建落盘任务
+    let (st_pl, _) = send_http(
+        &proxy_addr,
+        Method::POST,
+        "/music/api/v1/playlist/add-track",
+        Some(json!({ "trackGUIDs": [guid] })),
+        None,
+    )
+    .await;
+    assert_eq!(st_pl, StatusCode::OK);
+    assert!(runtime.tasks.list().is_empty(), "加入播放列表不应触发落盘下载");
+
+    // 2.2 验证每日推荐歌单注入、自建歌单（如 car）添加在线曲目与「⬇ 下载无损到曲库」投递触发下载
+    let (today_ymd, _) = today_date_cn();
+    let tracked_entry = runtime.registry.get(&guid).unwrap();
+    runtime.playlists.set_cached_daily(DailyRecommendBundle {
+        day: today_ymd,
+        requested_platform: "netease".into(),
+        resolved_platform: "netease".into(),
+        personalized: true,
+        source_label: "网易云音乐 · 私人每日推荐".into(),
+        updated_at: 1000,
+        tracks: vec![tracked_entry],
+    });
+
+    // 把在线歌曲添加进用户自建歌单 `car`，应写入附加表且不触发下载（saveOnAddToPlaylist=false）
+    let (st_car_add, _) = send_http(
+        &proxy_addr,
+        Method::POST,
+        "/music/api/v1/playlist/add-track",
+        Some(json!({
+            "playlistGUID": "aaaa1111bbbb2222cccc3333dddd4444",
+            "trackGUIDs": [guid]
+        })),
+        Some(("x-trim-music-temp-token", "test-token")),
+    )
+    .await;
+    assert_eq!(st_car_add, StatusCode::OK);
+    assert!(runtime.tasks.list().is_empty());
+
+    // 查询歌单列表：应依次包含「每日推荐」、「⬇ 下载无损到曲库」以及曲目数已 +1 的 `car`
+    let (st_plist, plist_json) = send_http(
+        &proxy_addr,
+        Method::GET,
+        "/music/api/v1/playlist/list",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_plist, StatusCode::OK);
+    let pl_arr = plist_json["data"]["list"].as_array().unwrap();
+    assert_eq!(pl_arr.len(), 3);
+    assert_eq!(pl_arr[0]["guid"], DAILY_PLAYLIST_GUID);
+    assert_eq!(pl_arr[0]["trackCount"], 1);
+    assert_eq!(pl_arr[1]["guid"], DOWNLOAD_PLAYLIST_GUID);
+    assert_eq!(pl_arr[2]["name"], "car");
+    assert_eq!(pl_arr[2]["trackCount"], 2);
+
+    // 打开每日推荐曲目列表（飞牛客户端默认传 page=1&size=-1）
+    let (st_daily_tracks, daily_tracks_json) = send_http(
+        &proxy_addr,
+        Method::GET,
+        &format!("/music/api/v1/track/playlist-detail/list?playlistGUID={DAILY_PLAYLIST_GUID}&page=1&size=-1"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_daily_tracks, StatusCode::OK);
+    assert_eq!(daily_tracks_json["data"]["total"], 1);
+    assert_eq!(daily_tracks_json["data"]["list"][0]["guid"], guid);
+
+    // 验证管理端 /api/daily-recommend 接口与虚拟歌单封面 /static/cover?coverId=DAILY_PLAYLIST_GUID
+    let (st_admin_daily, admin_daily_json) = send_http(
+        &admin_addr,
+        Method::GET,
+        "/app/hotmusic-fnos/api/daily-recommend",
+        None,
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_admin_daily, StatusCode::OK);
+    assert_eq!(admin_daily_json["resolvedPlatform"], "netease");
+    assert_eq!(admin_daily_json["tracks"].as_array().unwrap().len(), 1);
+
+    let (st_pl_cover, _) = send_http(
+        &proxy_addr,
+        Method::GET,
+        &format!("/music/api/v1/static/cover?coverId={DOWNLOAD_PLAYLIST_GUID}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_pl_cover, StatusCode::OK);
+
+    // 打开自建歌单 `car` 曲目列表：本地曲目 + 在线曲目融合展示
+    let (st_car_tracks, car_tracks_json) = send_http(
+        &proxy_addr,
+        Method::GET,
+        "/music/api/v1/track/playlist-detail/list?playlistGUID=aaaa1111bbbb2222cccc3333dddd4444&page=1&size=-1",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_car_tracks, StatusCode::OK);
+    assert_eq!(car_tracks_json["data"]["total"], 2);
+
+    // 在飞牛音乐内点「添加到歌单 → ⬇ 下载无损到曲库」，应立即创建无损下载任务并记录到下载歌单！
+    let (st_dl_pl, dl_pl_json) = send_http(
+        &proxy_addr,
+        Method::POST,
+        "/music/api/v1/playlist/add-track",
+        Some(json!({
+            "playlistGUID": DOWNLOAD_PLAYLIST_GUID,
+            "trackGUIDs": [guid]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st_dl_pl, StatusCode::OK);
+    assert_eq!(dl_pl_json["data"]["enqueued"], 1);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert!(!runtime.tasks.list().is_empty(), "投递至下载歌单应立即创建下载落盘任务");
+
+    // 验证清空下载记录时同步清空飞牛「⬇ 下载无损到曲库」歌单内的记录
+    // 等待模拟曲目任务因无效模拟文件名结束（进入 Error）后执行 clear-completed
+    for _ in 0..30 {
+        if runtime
+            .tasks
+            .list()
+            .iter()
+            .all(|t| matches!(t.status, hotdownloader_core::task::contract::TaskStatus::Completed | hotdownloader_core::task::contract::TaskStatus::Error))
+        {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    let (st_clear, clear_json) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/tasks/clear-completed",
+        Some(json!({})),
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_clear, StatusCode::OK);
+    assert_eq!(clear_json["removedFeiniuRecords"], 1);
+    let (_, dl_detail_after_clear) = send_http(
+        &proxy_addr,
+        Method::GET,
+        &format!("/music/api/v1/playlist/detail?guid={DOWNLOAD_PLAYLIST_GUID}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(dl_detail_after_clear["data"]["trackCount"], 0, "清空记录后飞牛下载歌单记录也必须归零");
+
+    // 2.5 验证飞牛音乐点击「下载」(download/track/transcode/prepare -> status) 与「收藏」(favorite-track/create -> list)
+    let (st_dl, dl_json) = send_http(
+        &proxy_addr,
+        Method::POST,
+        "/music/api/v1/download/track/transcode/prepare",
+        Some(json!({ "trackGUID": guid, "quality": "original" })),
+        None,
+    )
+    .await;
+    assert_eq!(st_dl, StatusCode::OK);
+    let download_id = dl_json["data"]["downloadId"].as_str().unwrap().to_string();
+    assert!(download_id.starts_with("hotdl_"));
+
+    let (st_dl_stat, stat_json) = send_http(
+        &proxy_addr,
+        Method::GET,
+        &format!("/music/api/v1/download/track/transcode/status?downloadId={download_id}"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_dl_stat, StatusCode::OK);
+    assert_eq!(stat_json["code"], 0);
+
+    let (st_fav, _) = send_http(
+        &proxy_addr,
+        Method::POST,
+        "/music/api/v1/favorite-track/create",
+        Some(json!({ "trackGUID": guid })),
+        None,
+    )
+    .await;
+    assert_eq!(st_fav, StatusCode::OK);
+
+    let (st_fav_list, fav_list_json) = send_http(
+        &proxy_addr,
+        Method::GET,
+        "/music/api/v1/favorite-track/list",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_fav_list, StatusCode::OK);
+    assert_eq!(fav_list_json["data"]["total"], 1);
+    assert_eq!(fav_list_json["data"]["list"][0]["guid"], guid);
+
+    // 2.6 验证退出认证登录后，音源配置自动回退默认酷我、每日推荐平台自动清空
+    let (st_logout, _) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/login/netease",
+        Some(json!({ "action": "logout" })),
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_logout, StatusCode::OK);
+    let (_, after_logout_cfg) = send_http(
+        &admin_addr,
+        Method::GET,
+        "/app/hotmusic-fnos/api/settings",
+        None,
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(after_logout_cfg["settings"]["enabledPlatforms"], json!(["kuwo"]));
+    assert_eq!(after_logout_cfg["settings"]["dailyRecommendPlatform"], "");
+
+    // 3. 验证本地音频文件 Range 206 分片读取
+    let sample_audio = tmp_root.join("sample.flac");
+    std::fs::write(&sample_audio, b"fLaC0123456789ABCDEF").unwrap();
+    let range_resp = serve_local_file_with_range(
+        &sample_audio,
+        Some("bytes=4-9"),
+        false,
+        Some("测试歌手 - 测试无损曲目.flac"),
+    )
+    .await;
+    assert_eq!(range_resp.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(
+        range_resp.headers().get("content-range").unwrap(),
+        "bytes 4-9/20"
+    );
+    let range_bytes = range_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(&range_bytes[..], b"012345");
+
+    let _ = std::fs::remove_dir_all(tmp_root);
+}

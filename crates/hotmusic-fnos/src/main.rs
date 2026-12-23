@@ -1,0 +1,334 @@
+//! `hotmusic-fnos` — 基于 HotDownloader 核心的纯 Rust 飞牛音乐 (fnOS) 原生高音质扩展服务。
+//!
+//! 单进程同时承担两项职责：
+//! 1. 接管 `/var/run/trim_music.socket`（上游转发 `/var/run/trim_music_upstream.socket`），
+//!    让官方飞牛音乐 Web / App 直接搜索播放酷我/QQ/网易/酷狗在线音乐，并在点击下载/收藏时按设定默认最高音质解密 `.mflac` 落盘。
+//! 2. 监听飞牛桌面网关 Socket (`<app_dir>/hotmusic-fnos.sock`)，提供可视化设置页。
+
+use std::path::PathBuf;
+#[cfg(unix)]
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+
+use hotmusic_fnos::admin_api::handle_admin_request;
+use hotmusic_fnos::fnmusic_proxy::handle_proxy_request;
+use hotmusic_fnos::runtime::AppRuntime;
+use hotmusic_fnos::takeover::SocketTakeover;
+use hotmusic_fnos::upstream::{UpstreamClient, UpstreamEndpoint};
+use hyper::service::service_fn;
+use hyper_util::rt::TokioIo;
+use tokio::net::TcpListener;
+
+struct SimpleLogger;
+
+impl log::Log for SimpleLogger {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.level() <= log::Level::Info
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            eprintln!(
+                "[hotmusic-fnos][{}][{}] {}",
+                record.level(),
+                record.target(),
+                record.args()
+            );
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static LOGGER: SimpleLogger = SimpleLogger;
+
+fn init_logger() {
+    let _ = log::set_logger(&LOGGER);
+    log::set_max_level(log::LevelFilter::Info);
+}
+
+#[derive(Debug)]
+#[allow(dead_code)]
+struct CliOptions {
+    command: String,
+    data_dir: PathBuf,
+    target_sock: PathBuf,
+    upstream_sock: String,
+    gateway_sock: Option<PathBuf>,
+    http_admin: Option<String>,
+    http_proxy: Option<String>,
+    skip_takeover: bool,
+}
+
+impl CliOptions {
+    fn parse() -> Self {
+        let mut args = std::env::args().skip(1);
+        let mut command = "serve".to_string();
+        let mut data_dir = std::env::var("HOTMUSIC_DATA_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("./data"));
+        let mut target_sock = std::env::var("HOTMUSIC_TARGET_SOCK")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("/var/run/trim_music.socket"));
+        let mut upstream_sock = std::env::var("HOTMUSIC_UPSTREAM_SOCK")
+            .unwrap_or_else(|_| "/var/run/trim_music_upstream.socket".to_string());
+        let mut gateway_sock = std::env::var("HOTMUSIC_GATEWAY_SOCK").ok().map(PathBuf::from);
+        let mut http_admin = std::env::var("HOTMUSIC_HTTP_ADMIN").ok();
+        let mut http_proxy = std::env::var("HOTMUSIC_HTTP_PROXY").ok();
+        let mut skip_takeover = false;
+
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "serve" | "restore" | "version" => command = arg,
+                "--data-dir" => {
+                    if let Some(v) = args.next() {
+                        data_dir = PathBuf::from(v);
+                    }
+                }
+                "--target-sock" => {
+                    if let Some(v) = args.next() {
+                        target_sock = PathBuf::from(v);
+                    }
+                }
+                "--upstream-sock" => {
+                    if let Some(v) = args.next() {
+                        upstream_sock = v;
+                    }
+                }
+                "--gateway-sock" => {
+                    if let Some(v) = args.next() {
+                        gateway_sock = Some(PathBuf::from(v));
+                    }
+                }
+                "--http-admin" => {
+                    if let Some(v) = args.next() {
+                        http_admin = Some(v);
+                    }
+                }
+                "--http-proxy" => {
+                    if let Some(v) = args.next() {
+                        http_proxy = Some(v);
+                    }
+                }
+                "--skip-takeover" => {
+                    skip_takeover = true;
+                }
+                _ => {}
+            }
+        }
+
+        Self {
+            command,
+            data_dir,
+            target_sock,
+            upstream_sock,
+            gateway_sock,
+            http_admin,
+            http_proxy,
+            skip_takeover,
+        }
+    }
+}
+
+#[tokio::main]
+async fn main() {
+    init_logger();
+    let opts = CliOptions::parse();
+
+    if opts.command == "version" {
+        println!("hotmusic-fnos {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
+
+    let takeover = SocketTakeover::new(
+        opts.target_sock.clone(),
+        PathBuf::from(&opts.upstream_sock),
+    );
+
+    if opts.command == "restore" {
+        match takeover.restore() {
+            Ok(()) => {
+                log::info!("官方飞牛音乐 Socket 状态已还原");
+                return;
+            }
+            Err(e) => {
+                log::error!("还原官方 Socket 失败: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+
+    let upstream = Arc::new(UpstreamClient::new(Some(UpstreamEndpoint::parse(
+        &opts.upstream_sock,
+    ))));
+    let runtime = match AppRuntime::start(opts.data_dir.clone(), upstream) {
+        Ok(rt) => rt,
+        Err(e) => {
+            log::error!("初始化 HotMusic 运行时失败: {e}");
+            std::process::exit(1);
+        }
+    };
+
+    // 1. 启动飞牛桌面管理网关 Socket (如 `/var/apps/hotmusic-fnos/hotmusic-fnos.sock`)
+    #[cfg(unix)]
+    let gateway_cleanup_path = if let Some(gw_path) = opts.gateway_sock.clone() {
+        if let Some(parent) = gw_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let _ = std::fs::remove_file(&gw_path);
+        match tokio::net::UnixListener::bind(&gw_path) {
+            Ok(listener) => {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&gw_path, std::fs::Permissions::from_mode(0o666));
+                log::info!("飞牛桌面设置页网关已就绪: {}", gw_path.display());
+                let rt = runtime.clone();
+                tokio::spawn(async move {
+                    loop {
+                        match listener.accept().await {
+                            Ok((stream, _)) => {
+                                let rt_conn = rt.clone();
+                                tokio::spawn(async move {
+                                    let io = TokioIo::new(stream);
+                                    let svc = service_fn(move |req| {
+                                        handle_admin_request(req, rt_conn.clone())
+                                    });
+                                    let _ = hyper::server::conn::http1::Builder::new()
+                                        .serve_connection(io, svc)
+                                        .await;
+                                });
+                            }
+                            Err(e) => log::warn!("网关 Socket 接收连接异常: {e}"),
+                        }
+                    }
+                });
+                Some(gw_path)
+            }
+            Err(e) => {
+                log::error!("绑定桌面网关 Socket ({}) 失败: {e}", gw_path.display());
+                std::process::exit(1);
+            }
+        }
+    } else {
+        None
+    };
+
+    // 2. 启动飞牛音乐 `/var/run/trim_music.socket` 接管监听（若官方飞牛音乐尚未启动则重试等待，绝不阻塞桌面设置页打开）
+    #[cfg(unix)]
+    let did_takeover = if !opts.skip_takeover {
+        let rt_takeover = runtime.clone();
+        let takeover_bg = takeover.clone();
+        tokio::spawn(async move {
+            loop {
+                match takeover_bg.prepare_and_bind() {
+                    Ok(listener) => {
+                        rt_takeover.takeover_active.store(true, Ordering::Relaxed);
+                        loop {
+                            match listener.accept().await {
+                                Ok((stream, _)) => {
+                                    let rt_conn = rt_takeover.clone();
+                                    tokio::spawn(async move {
+                                        let io = TokioIo::new(stream);
+                                        let svc = service_fn(move |req| {
+                                            handle_proxy_request(req, rt_conn.clone())
+                                        });
+                                        let _ = hyper::server::conn::http1::Builder::new()
+                                            .serve_connection(io, svc)
+                                            .await;
+                                    });
+                                }
+                                Err(e) => log::warn!("代理 Socket 接收连接异常: {e}"),
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("暂未完成飞牛音乐 Socket 接管（将在 5 秒后自动重试）: {e}");
+                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                    }
+                }
+            }
+        });
+        true
+    } else {
+        false
+    };
+
+    // 3. 可选本地 TCP 管理端口与 TCP 代理端口（供本地调试或自动化测试）
+    if let Some(addr) = opts.http_admin {
+        let listener = TcpListener::bind(&addr)
+            .await
+            .unwrap_or_else(|e| panic!("绑定管理端口 {addr} 失败: {e}"));
+        log::info!("管理页面监听于 http://{addr}");
+        let rt = runtime.clone();
+        tokio::spawn(async move {
+            loop {
+                if let Ok((stream, _)) = listener.accept().await {
+                    let rt_conn = rt.clone();
+                    tokio::spawn(async move {
+                        let io = TokioIo::new(stream);
+                        let svc =
+                            service_fn(move |req| handle_admin_request(req, rt_conn.clone()));
+                        let _ = hyper::server::conn::http1::Builder::new()
+                            .serve_connection(io, svc)
+                            .await;
+                    });
+                }
+            }
+        });
+    }
+
+    if let Some(addr) = opts.http_proxy {
+        let listener = TcpListener::bind(&addr)
+            .await
+            .unwrap_or_else(|e| panic!("绑定代理端口 {addr} 失败: {e}"));
+        log::info!("代理测试端口监听于 http://{addr}");
+        let rt = runtime.clone();
+        tokio::spawn(async move {
+            loop {
+                if let Ok((stream, _)) = listener.accept().await {
+                    let rt_conn = rt.clone();
+                    tokio::spawn(async move {
+                        let io = TokioIo::new(stream);
+                        let svc =
+                            service_fn(move |req| handle_proxy_request(req, rt_conn.clone()));
+                        let _ = hyper::server::conn::http1::Builder::new()
+                            .serve_connection(io, svc)
+                            .await;
+                    });
+                }
+            }
+        });
+    }
+
+    // 等待退出信号并执行无损还原
+    wait_for_shutdown_signal().await;
+    log::info!("收到停止信号，正在还原官方飞牛音乐 Socket...");
+
+    #[cfg(unix)]
+    {
+        if did_takeover {
+            if let Err(e) = takeover.restore() {
+                log::warn!("退出时还原 Socket 提示: {e}");
+            }
+        }
+        if let Some(gw) = gateway_cleanup_path {
+            let _ = std::fs::remove_file(gw);
+        }
+    }
+}
+
+async fn wait_for_shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+        let mut sigterm = signal(SignalKind::terminate()).expect("监听 SIGTERM 失败");
+        let mut sigint = signal(SignalKind::interrupt()).expect("监听 SIGINT 失败");
+        tokio::select! {
+            _ = sigterm.recv() => {},
+            _ = sigint.recv() => {},
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
