@@ -1,0 +1,99 @@
+name: Build and Release FPK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.2.2), leave empty to use manifest version'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  release-fpk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Install Rust musl target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run unit and integration tests
+        run: cargo test -p hotmusic-fnos
+
+      - name: Build static Linux x86_64 musl binary
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          RUSTFLAGS: "--remap-path-prefix=/home/runner/.cargo=/cargo --remap-path-prefix=/home/runner/.rustup=/rustup --remap-path-prefix=${{ github.workspace }}=/src"
+        run: |
+          cargo build --release --target x86_64-unknown-linux-musl -p hotmusic-fnos
+          mkdir -p fpk/app/bin
+          cp target/x86_64-unknown-linux-musl/release/hotmusic-fnos fpk/app/bin/hotmusic-fnos
+          chmod +x fpk/app/bin/hotmusic-fnos
+
+      - name: Package .fpk installer
+        id: pack
+        run: |
+          VERSION="$(grep -E '^version\s*=' fpk/manifest | head -n1 | awk -F= '{print $2}' | tr -d ' \r\n')"
+          TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
+          if [ -z "$TAG" ]; then
+            TAG="v${VERSION}"
+          fi
+          mkdir -p dist
+          node scripts/prepare_fpk_assets.js
+          node scripts/pack_fpk.js "dist/hotmusic-fnos-${VERSION}.fpk"
+          (cd dist && sha256sum "hotmusic-fnos-${VERSION}.fpk" > SHA256SUMS.txt)
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "fpk=dist/hotmusic-fnos-${VERSION}.fpk" >> "$GITHUB_OUTPUT"
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.pack.outputs.tag }}"
+          VER="${{ steps.pack.outputs.version }}"
+          FPK="${{ steps.pack.outputs.fpk }}"
+          cat > release_notes.md <<EOF
+          ## HotMusic 飞牛音乐无损扩展 ${TAG}
+
+          ### 核心特性与更新
+          - **纯白简洁左右分栏界面**：左侧功能列表（下载设置、音源认证、音源配置、每日推荐、下载记录、在线搜歌），右侧独立主工作区。
+          - **下载设置与飞牛端记录同步清空**：支持弹窗选择飞牛曲库目录、设置默认下载音质与缺档自动降级；下载完成后自动清空任务记录，并**同步清空飞牛音乐「⬇ 下载无损到曲库」歌单记录**。
+          - **音源认证与音源配置**：默认酷我免登录就绪，网易云 / QQ 音乐 / 酷狗音乐支持扫码或凭据认证；选几个音源即搜索几个音源。
+          - **三家认证平台专属每日推荐**：仅限已认证登录的网易云音乐、QQ 音乐、酷狗音乐选择，杜绝无效拉取报错。
+          - **在线搜歌文件大小显示**：曲目列表实时显示最高音质与对应文件大小（悬停可查看全部音质大小）。
+
+          ### 安装 / 升级方式
+          1. 下载下方 \`hotmusic-fnos-${VER}.fpk\` 安装包。
+          2. 在飞牛 NAS「应用中心 → 手动安装」中上传安装或直接覆盖升级（原有设置与登录凭据自动保留）。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$FPK" dist/SHA256SUMS.txt --clobber
+            gh release edit "$TAG" --title "HotMusic 飞牛音乐无损扩展 ${TAG}" --notes-file release_notes.md
+          else
+            gh release create "$TAG" "$FPK" dist/SHA256SUMS.txt \
+              --target "${{ github.sha }}" \
+              --title "HotMusic 飞牛音乐无损扩展 ${TAG}" \
+              --notes-file release_notes.md
+          fi

@@ -124,6 +124,7 @@ const outerItems = [
 
 const outerTar = buildTar(outerItems);
 const fpkBuf = zlib.gzipSync(outerTar, { level: 9 });
+fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, fpkBuf);
 
 console.log(`Packaged ${outPath}`);

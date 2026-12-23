@@ -6,6 +6,7 @@ libs/*/target/
 
 # Packaged FPK installers & compiled Linux binary (publish via GitHub Releases)
 *.fpk
+dist/
 fpk/app/bin/hotmusic-fnos
 
 # Runtime data, settings, credentials, logs, sockets
