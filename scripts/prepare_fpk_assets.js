@@ -302,69 +302,94 @@ function pngChunk(type, data) {
   return Buffer.concat([lenBuf, typeBuf, data, crcBuf]);
 }
 
+function clamp(v, lo, hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+function smoothstep(e0, e1, x) {
+  const t = clamp((x - e0) / (e1 - e0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function sdRoundBox(px, py, bx, by, r) {
+  const qx = Math.abs(px) - bx + r;
+  const qy = Math.abs(py) - by + r;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+}
+
+function sdCapsule(px, py, ax, ay, bx, by, r) {
+  const pax = px - ax;
+  const pay = py - ay;
+  const bax = bx - ax;
+  const bay = by - ay;
+  const h = clamp((pax * bax + pay * bay) / (bax * bax + bay * bay), 0, 1);
+  return Math.hypot(pax - bax * h, pay - bay * h) - r;
+}
+
 function generateIconPng(size) {
   const raw = Buffer.alloc(size * (1 + size * 4));
-  const rCorner = size * 0.22;
+  const aa = 1.1 / size;
 
-  function insideRoundedRect(x, y) {
-    const cx = Math.min(Math.max(x, rCorner), size - 1 - rCorner);
-    const cy = Math.min(Math.max(y, rCorner), size - 1 - rCorner);
-    const dx = x - cx;
-    const dy = y - cy;
-    return (dx * dx + dy * dy) <= (rCorner * rCorner);
-  }
+  // Minimalist 5-bar symmetric lossless audio waveform (subtle H-wave silhouette)
+  const bars = [
+    { x: -0.235, h: 0.075 },
+    { x: -0.1175, h: 0.220 },
+    { x: 0.0, h: 0.125 },
+    { x: 0.1175, h: 0.220 },
+    { x: 0.235, h: 0.075 },
+  ];
+  const barRadius = 0.036;
 
-  // Draw sleek blue-indigo rounded square + white double-beamed eighth note
   for (let y = 0; y < size; y++) {
     const rowOff = y * (1 + size * 4);
     raw[rowOff] = 0; // filter: None
-    const ny = y / size;
+    const ny = (y + 0.5) / size - 0.5;
+    const gy = ny + 0.5;
+
     for (let x = 0; x < size; x++) {
       const pxOff = rowOff + 1 + x * 4;
-      const nx = x / size;
-      if (!insideRoundedRect(x, y)) {
-        raw[pxOff] = 0; raw[pxOff + 1] = 0; raw[pxOff + 2] = 0; raw[pxOff + 3] = 0;
+      const nx = (x + 0.5) / size - 0.5;
+
+      // Full-bleed smooth rounded square with sub-pixel anti-aliasing
+      const dBg = sdRoundBox(nx, ny, 0.5, 0.5, 0.225);
+      const bgAlpha = 1 - smoothstep(-aa, aa, dBg);
+      if (bgAlpha <= 0) {
+        raw[pxOff] = 0;
+        raw[pxOff + 1] = 0;
+        raw[pxOff + 2] = 0;
+        raw[pxOff + 3] = 0;
         continue;
       }
-      // Background gradient: deep royal blue -> vibrant cyan-violet
-      let r = Math.round(30 + 55 * nx + 20 * (1 - ny));
-      let g = Math.round(75 + 85 * (1 - ny));
-      let b = Math.round(215 + 35 * ny);
 
-      // Subtle inner glow ring
-      const cdx = nx - 0.5, cdy = ny - 0.5;
-      const distCenter = Math.sqrt(cdx * cdx + cdy * cdy);
-      if (Math.abs(distCenter - 0.36) < 0.015) {
-        r = Math.min(255, r + 40);
-        g = Math.min(255, g + 45);
-        b = Math.min(255, b + 25);
+      // Clean matte slate-obsidian vertical gradient (#232732 -> #111319)
+      let r = 35 - 18 * gy;
+      let g = 39 - 20 * gy;
+      let b = 50 - 25 * gy;
+
+      // Subtle flush inner rim sheen so the icon stays defined on dark fnOS wallpapers
+      const innerEdge = clamp(1 + dBg / (1.5 / size), 0, 1);
+      const sheen = innerEdge * (0.14 * (1 - 0.6 * gy));
+      r += (255 - r) * sheen;
+      g += (255 - g) * sheen;
+      b += (255 - b) * sheen;
+
+      // Crisp pure-white anti-aliased waveform capsules
+      let dFg = 1e9;
+      for (let i = 0; i < bars.length; i++) {
+        const bar = bars[i];
+        const d = sdCapsule(nx, ny, bar.x, -bar.h, bar.x, bar.h, barRadius);
+        if (d < dFg) dFg = d;
       }
+      const fgMask = 1 - smoothstep(-aa, aa, dFg);
 
-      // White musical note geometry (normalized 0..1)
-      let isNote = false;
-      // Left note head around (0.34, 0.67)
-      const lh = ((nx - 0.33) / 0.095) ** 2 + ((ny - 0.68) / 0.075) ** 2;
-      // Right note head around (0.63, 0.62)
-      const rh = ((nx - 0.62) / 0.095) ** 2 + ((ny - 0.63) / 0.075) ** 2;
-      if (lh <= 1.0 || rh <= 1.0) isNote = true;
-      // Left vertical stem: x in [0.39, 0.435], y in [0.28, 0.68]
-      if (nx >= 0.385 && nx <= 0.435 && ny >= 0.28 && ny <= 0.68) isNote = true;
-      // Right vertical stem: x in [0.675, 0.725], y in [0.23, 0.63]
-      if (nx >= 0.675 && nx <= 0.725 && ny >= 0.23 && ny <= 0.63) isNote = true;
-      // Top slanted beam connecting (0.385, 0.28) to (0.725, 0.23)
-      if (nx >= 0.385 && nx <= 0.725) {
-        const beamY = 0.28 - ((nx - 0.385) / (0.725 - 0.385)) * 0.05;
-        if (ny >= beamY && ny <= beamY + 0.085) isNote = true;
-      }
+      r = r * (1 - fgMask) + 255 * fgMask;
+      g = g * (1 - fgMask) + 255 * fgMask;
+      b = b * (1 - fgMask) + 255 * fgMask;
 
-      if (isNote) {
-        r = 255; g = 255; b = 255;
-      }
-
-      raw[pxOff] = r;
-      raw[pxOff + 1] = g;
-      raw[pxOff + 2] = b;
-      raw[pxOff + 3] = 255;
+      raw[pxOff] = Math.round(clamp(r, 0, 255));
+      raw[pxOff + 1] = Math.round(clamp(g, 0, 255));
+      raw[pxOff + 2] = Math.round(clamp(b, 0, 255));
+      raw[pxOff + 3] = Math.round(bgAlpha * 255);
     }
   }
 

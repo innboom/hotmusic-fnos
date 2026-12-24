@@ -4,33 +4,62 @@ use std::path::{Path, PathBuf};
 use std::sync::RwLock;
 
 use hotdownloader_core::download::config::{CoverQuality, DownloadConfig, DownloadConfigProvider, LyricFormat};
-use hotdownloader_core::task::contract::SongInput;
+use hotdownloader_core::task::contract::{QualityItem, SongInput};
 use hotdownloader_core::task::rules::TaskRules;
 use hotdownloader_core::task::service::TaskEnvironment;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// HotDownloader 核心支持的全部 19 档音质（从高到低排列）。
+use crate::registry::OnlineTrackEntry;
+
+fn map_decrypted_extension(ext: &str) -> &str {
+    match ext {
+        "mflac" => "flac",
+        "mgg" => "ogg",
+        _ => ext,
+    }
+}
+
+/// HotDownloader 核心支持的全部 19 档音质（默认推荐优先级：母带 -> Hi-Res -> FLAC -> 环绕/全景声 -> 有损）。
 pub const ALL_QUALITIES: &[&str] = &[
-    "超清母带",
-    "沉浸环绕声",
-    "高清环绕声",
     "臻品母带",
+    "超清母带",
+    "hires",
+    "flac",
     "臻品全景声 7.1.4",
     "臻品全景声 5.1",
     "臻品全景声",
-    "hires",
-    "flac",
+    "沉浸环绕声",
+    "高清环绕声",
     "ape",
     "320kmp3",
-    "128kmp3",
     "300kogg",
     "192kogg",
+    "192kaac",
+    "128kmp3",
     "100kogg",
     "96kogg",
-    "192kaac",
     "96kaac",
     "48kaac",
+];
+
+/// 四大音乐平台及落盘可能涉及的全部音频后缀名（供用户在设置中自由勾选排除）。
+pub const ALL_AUDIO_EXTENSIONS: &[&str] = &[
+    "flac",
+    "mflac",
+    "ape",
+    "wav",
+    "mp3",
+    "ogg",
+    "mgg",
+    "m4a",
+    "aac",
+    "wma",
+];
+
+/// 最终落盘的主输出音频格式集合（校验至少保留 1 种可输出后缀）。
+pub const PRIMARY_OUTPUT_EXTENSIONS: &[&str] = &[
+    "flac", "ape", "wav", "mp3", "ogg", "m4a", "aac", "wma",
 ];
 
 pub const SUPPORTED_PLATFORMS: &[&str] = &["kuwo", "qqmusic", "netease", "kugou"];
@@ -81,6 +110,10 @@ fn default_daily_recommend_platform() -> String {
     String::new()
 }
 
+pub fn default_quality_downgrade_order() -> Vec<String> {
+    ALL_QUALITIES.iter().map(|s| (*s).to_string()).collect()
+}
+
 /// 持久化于 `<data_dir>/fnos-settings.json` 的配置模型。
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +127,15 @@ pub struct FnOsSettings {
     /// 目标音质不可用时是否自动按序降级到最高可用音质。
     #[serde(default = "default_true")]
     pub auto_downgrade: bool,
+    /// 用户自定义的音质降级顺序（包含全部 19 档音质，从首选音质所在位置向后依次尝试）。
+    #[serde(default = "default_quality_downgrade_order")]
+    pub quality_downgrade_order: Vec<String>,
+    /// 自动降级时跳过（不启用）的音质档位列表。
+    #[serde(default)]
+    pub disabled_qualities: Vec<String>,
+    /// 用户选择排除的音频文件后缀名列表（如 `["ape", "mp3", "ogg"]`，不带点的小写扩展名）。
+    #[serde(default)]
+    pub excluded_extensions: Vec<String>,
     /// 启用的音源平台列表（按优先级排序：`kuwo`, `qqmusic`, `netease`, `kugou`）。
     #[serde(default = "default_platforms")]
     pub enabled_platforms: Vec<String>,
@@ -150,6 +192,9 @@ impl Default for FnOsSettings {
             save_dir: default_save_dir(),
             default_quality: default_quality(),
             auto_downgrade: true,
+            quality_downgrade_order: default_quality_downgrade_order(),
+            disabled_qualities: Vec::new(),
+            excluded_extensions: Vec::new(),
             enabled_platforms: default_platforms(),
             save_on_favorite: true,
             save_on_play: false,
@@ -179,6 +224,45 @@ impl FnOsSettings {
         if !ALL_QUALITIES.contains(&self.default_quality.as_str()) {
             self.default_quality = default_quality();
         }
+
+        // 归一化音质降级顺序：保留已知合法音质并按用户指定顺序去重，缺失的新档位自动补齐到末尾
+        let mut clean_order = Vec::with_capacity(ALL_QUALITIES.len());
+        for q in &self.quality_downgrade_order {
+            let trimmed = q.trim();
+            if ALL_QUALITIES.contains(&trimmed) && !clean_order.iter().any(|x| x == trimmed) {
+                clean_order.push(trimmed.to_string());
+            }
+        }
+        for &q in ALL_QUALITIES {
+            if !clean_order.iter().any(|x| x == q) {
+                clean_order.push(q.to_string());
+            }
+        }
+        self.quality_downgrade_order = clean_order;
+
+        // 归一化禁用的降级档位（首选音质自身不可被标为禁用）
+        let mut clean_disabled = Vec::new();
+        for q in &self.disabled_qualities {
+            let trimmed = q.trim();
+            if ALL_QUALITIES.contains(&trimmed)
+                && trimmed != self.default_quality
+                && !clean_disabled.iter().any(|x| x == trimmed)
+            {
+                clean_disabled.push(trimmed.to_string());
+            }
+        }
+        self.disabled_qualities = clean_disabled;
+
+        // 归一化排除的音频文件后缀
+        let mut clean_exts = Vec::new();
+        for ext in &self.excluded_extensions {
+            let norm = ext.trim().trim_start_matches('.').to_ascii_lowercase();
+            if ALL_AUDIO_EXTENSIONS.contains(&norm.as_str()) && !clean_exts.contains(&norm) {
+                clean_exts.push(norm);
+            }
+        }
+        self.excluded_extensions = clean_exts;
+
         self.enabled_platforms.retain(|p| SUPPORTED_PLATFORMS.contains(&p.as_str()));
         let mut dedup = Vec::new();
         for p in &self.enabled_platforms {
@@ -212,12 +296,13 @@ impl FnOsSettings {
     }
 
     pub fn to_core_settings_json(&self) -> Value {
-        // 如果用户选择了 `臻品母带`，为了让网易云也能匹配到最高档 `超清母带`，
-        // 当 default_quality 为 `臻品母带` 且开启自动降级时，顺序表保持从 `超清母带` 或 `臻品母带` 向下。
         json!({
             "downloadDir": self.save_dir,
             "defaultQuality": self.default_quality,
             "autoDowngrade": self.auto_downgrade,
+            "qualityDowngradeOrder": self.quality_downgrade_order,
+            "disabledQualities": self.disabled_qualities,
+            "excludedExtensions": self.excluded_extensions,
             "namingTemplate": self.naming_template,
             "artistSeparator": self.artist_separator,
             "writeMetadata": self.write_metadata,
@@ -228,11 +313,92 @@ impl FnOsSettings {
         })
     }
 
+    /// 判断某个具体品质文件名是否命中了用户排除的后缀名（同时检查源后缀如 `.mflac`/`.mgg` 与解密落盘后缀如 `.flac`/`.ogg`）。
+    pub fn is_filename_excluded(&self, filename: &str) -> bool {
+        if self.excluded_extensions.is_empty() {
+            return false;
+        }
+        let raw_ext = Path::new(filename)
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+            .unwrap_or_default();
+        if raw_ext.is_empty() {
+            return false;
+        }
+        let out_ext = map_decrypted_extension(&raw_ext);
+        self.excluded_extensions
+            .iter()
+            .any(|ex| ex == &raw_ext || ex == out_ext)
+    }
+
+    /// 按用户当前自定义的降级顺序挑选曲目展示用的最高优先音质。
+    pub fn select_preferred_top_quality<'a>(&self, qualities: &'a [QualityItem]) -> Option<&'a QualityItem> {
+        for tier in &self.quality_downgrade_order {
+            if !self.disabled_qualities.iter().any(|d| d == tier) {
+                if let Some(q) = qualities.iter().find(|item| &item.quality == tier) {
+                    return Some(q);
+                }
+            }
+        }
+        for tier in &self.quality_downgrade_order {
+            if let Some(q) = qualities.iter().find(|item| &item.quality == tier) {
+                return Some(q);
+            }
+        }
+        qualities.first()
+    }
+
+    /// 根据排除后缀过滤曲目的可用音质；若该歌曲所有音质后缀均被排除则返回 `None`（直接排除该歌曲）。
+    pub fn filter_track_entry(&self, mut entry: OnlineTrackEntry) -> Option<OnlineTrackEntry> {
+        if !self.excluded_extensions.is_empty() {
+            entry
+                .qualities
+                .retain(|q| !self.is_filename_excluded(&q.filename));
+            if entry.qualities.is_empty() {
+                return None;
+            }
+        }
+        if let Some(top) = self.select_preferred_top_quality(&entry.qualities) {
+            entry.top_quality = top.quality.clone();
+        }
+        Some(entry)
+    }
+
     /// 针对不同平台映射等效的起始请求音质：
-    /// 例如用户设为 `臻品母带`（QQ/酷我最高档），在网易云上自动对齐为 `超清母带`，避免漏掉网易母带档。
+    /// 仅在不跨过用户显式排在中间的其他音质档位时，将 `臻品母带` 与网易云 `超清母带` 互相对齐。
     pub fn effective_desired_quality(&self, platform: &str) -> String {
-        if platform == "netease" && self.default_quality == "臻品母带" {
-            return "超清母带".to_string();
+        let pos_zhenpin = self
+            .quality_downgrade_order
+            .iter()
+            .position(|q| q == "臻品母带");
+        let pos_chaoqing = self
+            .quality_downgrade_order
+            .iter()
+            .position(|q| q == "超清母带");
+
+        if platform == "netease"
+            && self.default_quality == "臻品母带"
+            && !self.disabled_qualities.iter().any(|q| q == "超清母带")
+        {
+            let adjacent_or_higher = match (pos_zhenpin, pos_chaoqing) {
+                (Some(pz), Some(pc)) => pc <= pz + 1,
+                _ => true,
+            };
+            if !self.auto_downgrade || adjacent_or_higher {
+                return "超清母带".to_string();
+            }
+        } else if platform != "netease"
+            && self.default_quality == "超清母带"
+            && !self.disabled_qualities.iter().any(|q| q == "臻品母带")
+        {
+            let adjacent_or_higher = match (pos_chaoqing, pos_zhenpin) {
+                (Some(pc), Some(pz)) => pz <= pc + 1,
+                _ => true,
+            };
+            if !self.auto_downgrade || adjacent_or_higher {
+                return "臻品母带".to_string();
+            }
         }
         self.default_quality.clone()
     }

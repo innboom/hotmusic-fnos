@@ -180,6 +180,34 @@ async fn admin_settings_and_fnmusic_proxy_contract_work_end_to_end() {
     assert_eq!(init_cfg["settings"]["enabledPlatforms"], json!(["kuwo"]));
     assert_eq!(init_cfg["settings"]["dailyRecommendPlatform"], "");
     assert_eq!(init_cfg["settings"]["clearAfterDownload"], true);
+    assert!(init_cfg["settings"]["qualityDowngradeOrder"].as_array().unwrap().len() >= 19);
+    assert_eq!(init_cfg["settings"]["excludedExtensions"], json!([]));
+
+    let (_, st_status_json) = send_http(
+        &admin_addr,
+        Method::GET,
+        "/app/hotmusic-fnos/api/status",
+        None,
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    let ext_list = st_status_json["audioExtensions"].as_array().unwrap();
+    assert!(ext_list.contains(&json!("flac")) && ext_list.contains(&json!("ape")) && ext_list.contains(&json!("mp3")));
+
+    // 尝试排除全部主输出音频后缀时应被 400 拦截
+    let (st_exclude_all, _) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(json!({
+            "saveDir": custom_save_dir.to_string_lossy(),
+            "enabledPlatforms": ["kuwo"],
+            "excludedExtensions": ["flac", "ape", "wav", "mp3", "ogg", "m4a", "aac", "wma"]
+        })),
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_exclude_all, StatusCode::BAD_REQUEST);
 
     let save_dir_str = custom_save_dir.to_string_lossy().to_string();
 
@@ -536,7 +564,90 @@ async fn admin_settings_and_fnmusic_proxy_contract_work_end_to_end() {
     assert_eq!(fav_list_json["data"]["total"], 1);
     assert_eq!(fav_list_json["data"]["list"][0]["guid"], guid);
 
-    // 2.6 验证退出认证登录后，音源配置自动回退默认酷我、每日推荐平台自动清空
+    // 2.6 验证自定义降级顺序与排除指定后缀：当排除 .mp3 时，仅含 .mp3 的歌曲在每日推荐与下载中均被自动排除
+    let mp3_only_guid = make_disguised_guid("kuwo", "112233");
+    let mp3_only_entry = OnlineTrackEntry {
+        guid: mp3_only_guid.clone(),
+        platform: "kuwo".into(),
+        song_id: 112233,
+        song_mid: "112233".into(),
+        media_mid: "112233".into(),
+        title: "仅有损曲目".into(),
+        artist: "测试歌手".into(),
+        artists: vec![],
+        album: "测试专辑".into(),
+        duration_s: 180,
+        cover_url: String::new(),
+        qualities: vec![QualityItem {
+            quality: "320kmp3".into(),
+            filename: "320.mp3".into(),
+            size: 8_000_000,
+        }],
+        top_quality: "320kmp3".into(),
+        is_favorite: false,
+        saved_path: None,
+        updated_at: 1000,
+    };
+    runtime.registry.upsert_many([mp3_only_entry.clone()]);
+    let (today_ymd2, _) = today_date_cn();
+    runtime.playlists.set_cached_daily(DailyRecommendBundle {
+        day: today_ymd2,
+        requested_platform: "netease".into(),
+        resolved_platform: "netease".into(),
+        personalized: true,
+        source_label: "网易云音乐 · 私人每日推荐".into(),
+        updated_at: 1000,
+        tracks: vec![runtime.registry.get(&guid).unwrap(), mp3_only_entry],
+    });
+
+    let (st_custom_order, saved_custom) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(json!({
+            "saveDir": save_dir_str,
+            "defaultQuality": "hires",
+            "autoDowngrade": true,
+            "qualityDowngradeOrder": ["hires", "flac", "臻品母带", "超清母带", "320kmp3"],
+            "disabledQualities": ["沉浸环绕声", "臻品全景声"],
+            "excludedExtensions": [".mp3", "ape"],
+            "enabledPlatforms": ["netease"],
+            "dailyRecommendEnabled": true,
+            "dailyRecommendPlatform": "netease"
+        })),
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_custom_order, StatusCode::OK);
+    assert_eq!(saved_custom["settings"]["qualityDowngradeOrder"][0], "hires");
+    assert_eq!(saved_custom["settings"]["qualityDowngradeOrder"][1], "flac");
+    assert_eq!(saved_custom["settings"]["qualityDowngradeOrder"][2], "臻品母带");
+    assert_eq!(saved_custom["settings"]["excludedExtensions"], json!(["mp3", "ape"]));
+
+    // 每日推荐中仅含 .mp3 的歌曲应已被排除，只剩无损曲目 `guid`
+    let (_, filtered_daily) = send_http(
+        &proxy_addr,
+        Method::GET,
+        &format!("/music/api/v1/track/playlist-detail/list?playlistGUID={DAILY_PLAYLIST_GUID}&page=1&size=-1"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(filtered_daily["data"]["total"], 1);
+    assert_eq!(filtered_daily["data"]["list"][0]["guid"], guid);
+
+    // 直接请求保存仅含 .mp3 的曲目也应被拒绝跳过，不落盘污染曲库
+    let (st_save_mp3, _) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/test/save",
+        Some(json!({ "guid": mp3_only_guid })),
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_save_mp3, StatusCode::BAD_REQUEST);
+
+    // 2.7 验证退出认证登录后，音源配置自动回退默认酷我、每日推荐平台自动清空
     let (st_logout, _) = send_http(
         &admin_addr,
         Method::POST,
@@ -574,6 +685,45 @@ async fn admin_settings_and_fnmusic_proxy_contract_work_end_to_end() {
     );
     let range_bytes = range_resp.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(&range_bytes[..], b"012345");
+
+    // 4. 验证核心 TaskRules 自定义降级顺序、跳过禁用档位及排除后缀（含 .mgg -> .ogg / .mflac -> .flac 解密映射）
+    {
+        use hotdownloader_core::task::rules::TaskRules;
+        let candidates = vec![
+            QualityItem {
+                quality: "hires".into(),
+                filename: "RSM1abc.mflac".into(),
+                size: 50,
+            },
+            QualityItem {
+                quality: "ape".into(),
+                filename: "A000abc.ape".into(),
+                size: 35,
+            },
+            QualityItem {
+                quality: "192kogg".into(),
+                filename: "O6M0abc.mgg".into(),
+                size: 10,
+            },
+            QualityItem {
+                quality: "320kmp3".into(),
+                filename: "M800abc.mp3".into(),
+                size: 12,
+            },
+        ];
+        let rules = TaskRules::from_settings(&json!({
+            "qualityDowngradeOrder": ["臻品母带", "hires", "ape", "192kogg", "320kmp3"],
+            "disabledQualities": ["hires"],
+            "excludedExtensions": ["ape", "ogg"]
+        }));
+        let picked = rules.initial_quality("臻品母带", &candidates).unwrap();
+        assert_eq!(picked.quality, "320kmp3");
+
+        let rules_no_mflac = TaskRules::from_settings(&json!({
+            "excludedExtensions": ["mflac"]
+        }));
+        assert!(rules_no_mflac.initial_quality("hires", &candidates[..1]).is_none());
+    }
 
     let _ = std::fs::remove_dir_all(tmp_root);
 }

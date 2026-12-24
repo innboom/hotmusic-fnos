@@ -950,10 +950,12 @@ async fn serve_virtual_playlist_cover(
 ) -> Response<HttpBody> {
     let first_entry = if playlist_guid.trim() == DAILY_PLAYLIST_GUID {
         if let Some(bundle) = runtime.playlists.get_cached_daily() {
-            let visible = runtime
+            let settings = runtime.env.get();
+            runtime
                 .playlists
-                .filter_daily_tracks(&bundle.day, &bundle.tracks);
-            visible.into_iter().next()
+                .filter_daily_tracks(&bundle.day, &bundle.tracks)
+                .into_iter()
+                .find_map(|e| settings.filter_track_entry(e))
         } else {
             None
         }
@@ -1026,9 +1028,13 @@ async fn build_daily_playlist_record_fast(runtime: &Arc<AppRuntime>) -> Value {
     };
 
     if let Some(bundle) = bundle_opt {
-        let visible = runtime
+        let settings = runtime.env.get();
+        let visible: Vec<_> = runtime
             .playlists
-            .filter_daily_tracks(&bundle.day, &bundle.tracks);
+            .filter_daily_tracks(&bundle.day, &bundle.tracks)
+            .into_iter()
+            .filter_map(|e| settings.filter_track_entry(e))
+            .collect();
         let plat_label = platform_cn_name(&bundle.resolved_platform);
         let name = format!("📅 每日推荐 · {plat_label} ({mm_dd})");
         let cover_id = visible
@@ -1338,9 +1344,13 @@ async fn handle_playlist_track_list(
     if guid == DAILY_PLAYLIST_GUID {
         return match runtime.get_or_fetch_daily_recommend(false).await {
             Ok(bundle) => {
-                let visible = runtime
+                let settings = runtime.env.get();
+                let visible: Vec<_> = runtime
                     .playlists
-                    .filter_daily_tracks(&bundle.day, &bundle.tracks);
+                    .filter_daily_tracks(&bundle.day, &bundle.tracks)
+                    .into_iter()
+                    .filter_map(|e| settings.filter_track_entry(e))
+                    .collect();
                 let vos: Vec<Value> = visible
                     .iter()
                     .map(|e| build_fnmusic_playlist_track_vo(e, show_prefix))

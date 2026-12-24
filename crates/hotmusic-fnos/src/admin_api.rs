@@ -24,7 +24,7 @@ use hyper::{Method, Request, Response, StatusCode};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use crate::config::{detect_fnos_music_dirs, FnOsSettings, ALL_QUALITIES};
+use crate::config::{detect_fnos_music_dirs, FnOsSettings, ALL_AUDIO_EXTENSIONS, ALL_QUALITIES};
 use crate::fnmusic_proxy::serve_local_file_with_range;
 use crate::recommend::DOWNLOAD_PLAYLIST_GUID;
 use crate::registry::{entry_from_core_song, make_disguised_guid};
@@ -120,6 +120,7 @@ pub async fn handle_admin_request(
             "saveDirExists": save_dir_exists,
             "detectedMusicDirs": detect_fnos_music_dirs(),
             "qualities": ALL_QUALITIES,
+            "audioExtensions": ALL_AUDIO_EXTENSIONS,
             "stats": {
                 "indexedTracks": reg_total,
                 "favoritedTracks": reg_favs,
@@ -502,9 +503,12 @@ pub async fn handle_admin_request(
         let settings = runtime.env.get();
         return Ok(match runtime.get_or_fetch_daily_recommend(force).await {
             Ok(bundle) => {
-                let visible = runtime
+                let visible: Vec<_> = runtime
                     .playlists
-                    .filter_daily_tracks(&bundle.day, &bundle.tracks);
+                    .filter_daily_tracks(&bundle.day, &bundle.tracks)
+                    .into_iter()
+                    .filter_map(|e| settings.filter_track_entry(e))
+                    .collect();
                 json_ok(json!({
                     "ok": true,
                     "enabled": settings.daily_recommend_enabled,
@@ -523,9 +527,13 @@ pub async fn handle_admin_request(
     if method == Method::POST && path == "/api/daily-recommend/save-all" {
         return Ok(match runtime.get_or_fetch_daily_recommend(false).await {
             Ok(bundle) => {
-                let visible = runtime
+                let settings = runtime.env.get();
+                let visible: Vec<_> = runtime
                     .playlists
-                    .filter_daily_tracks(&bundle.day, &bundle.tracks);
+                    .filter_daily_tracks(&bundle.day, &bundle.tracks)
+                    .into_iter()
+                    .filter_map(|e| settings.filter_track_entry(e))
+                    .collect();
                 let mut enqueued = 0usize;
                 for entry in &visible {
                     if runtime.enqueue_save_track(entry, None).await.is_ok() {
@@ -556,7 +564,7 @@ pub async fn handle_admin_request(
                         ));
                     }
                     let settings = runtime.env.get();
-                    let sep = settings.artist_separator;
+                    let sep = settings.artist_separator.clone();
                     let limit = settings.search_limit_per_platform;
                     let netease_cookie = runtime.netease_store.cookie().unwrap_or_default();
                     let raw = match specific_plat.as_str() {
@@ -575,7 +583,10 @@ pub async fn handle_admin_request(
                                 .cloned()
                                 .unwrap_or_default()
                                 .iter()
-                                .filter_map(|item| entry_from_core_song(&specific_plat, item))
+                                .filter_map(|item| {
+                                    entry_from_core_song(&specific_plat, item)
+                                        .and_then(|e| settings.filter_track_entry(e))
+                                })
                                 .collect();
                             runtime.registry.upsert_many(items)
                         }

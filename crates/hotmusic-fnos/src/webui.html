@@ -683,6 +683,218 @@
   }
   .daily-card-name { font-size: 14px; font-weight: 600; color: var(--ink); }
 
+  /* Custom Quality Downgrade Order & Extension Exclusion UI */
+  .downgrade-wrap {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line-soft);
+  }
+  .downgrade-wrap.disabled-area {
+    opacity: 0.52;
+  }
+  .downgrade-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .preset-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chain-preview {
+    background: var(--bg-rail);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 9px 12px;
+    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .chain-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: #ffffff;
+    border: 1px solid var(--line);
+    color: var(--ink);
+    font-weight: 550;
+    font-size: 11.5px;
+  }
+  .chain-pill.primary {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: #ffffff;
+  }
+  .chain-arrow {
+    color: var(--ink-3);
+    font-size: 11px;
+  }
+  .order-list {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    max-height: 288px;
+    overflow-y: auto;
+    background: #ffffff;
+  }
+  .order-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 11px;
+    border-bottom: 1px solid var(--line-soft);
+    background: #ffffff;
+    transition: background 0.12s ease;
+    user-select: none;
+  }
+  .order-item:last-child { border-bottom: none; }
+  .order-item:hover { background: #fafbfc; }
+  .order-item.is-primary {
+    background: #f8fafc;
+  }
+  .order-item.is-muted {
+    opacity: 0.56;
+  }
+  .order-item.drag-over {
+    border-top: 2px solid var(--ink);
+    background: var(--bg-rail);
+  }
+  .order-left {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+    flex: 1;
+  }
+  .drag-handle {
+    cursor: grab;
+    color: var(--ink-3);
+    font-size: 14px;
+    line-height: 1;
+    padding: 2px 3px;
+    flex-shrink: 0;
+  }
+  .drag-handle:active { cursor: grabbing; }
+  .order-check {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--ink);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .order-title {
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--ink);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .order-ext-tag {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--ink-3);
+    background: var(--bg-subtle);
+    padding: 1px 6px;
+    border-radius: 5px;
+    flex-shrink: 0;
+  }
+  .order-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+  .mini-btn {
+    border: 1px solid var(--line);
+    background: #ffffff;
+    color: var(--ink-2);
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 11.5px;
+    cursor: pointer;
+    line-height: 1.4;
+    transition: all 0.12s ease;
+  }
+  .mini-btn:hover:not(:disabled) {
+    color: var(--ink);
+    border-color: #cbd5e1;
+    background: var(--bg-rail);
+  }
+  .mini-btn:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+  }
+
+  .ext-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+    gap: 9px;
+    margin-top: 10px;
+  }
+  .ext-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: #ffffff;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    user-select: none;
+  }
+  .ext-item:hover {
+    border-color: #cbd5e1;
+    background: #fafbfc;
+  }
+  .ext-item.excluded {
+    border-color: #fca5a5;
+    background: var(--red-soft);
+  }
+  .ext-check {
+    width: 15px;
+    height: 15px;
+    margin-top: 2px;
+    accent-color: var(--red);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+  .ext-head {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+  }
+  .ext-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    background: var(--bg-subtle);
+    padding: 1px 7px;
+    border-radius: 6px;
+  }
+  .ext-item.excluded .ext-code {
+    background: #fee2e2;
+    color: var(--red);
+    text-decoration: line-through;
+  }
+  .ext-name {
+    font-size: 12.5px;
+    font-weight: 550;
+    color: var(--ink-2);
+  }
+
   .notice-box {
     background: var(--bg-rail);
     border: 1px solid var(--line);
@@ -947,10 +1159,12 @@
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-mark" aria-hidden="true">
-        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9 18V5l12-2v13"/>
-          <circle cx="6" cy="18" r="3"/>
-          <circle cx="18" cy="16" r="3"/>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+          <line x1="4.5" y1="9.5" x2="4.5" y2="14.5"/>
+          <line x1="8.25" y1="5.2" x2="8.25" y2="18.8"/>
+          <line x1="12" y1="8.2" x2="12" y2="15.8"/>
+          <line x1="15.75" y1="5.2" x2="15.75" y2="18.8"/>
+          <line x1="19.5" y1="9.5" x2="19.5" y2="14.5"/>
         </svg>
       </div>
       <div class="brand-info">
@@ -1047,17 +1261,54 @@
           </div>
 
           <div class="field">
-            <label class="field-label">下载音质</label>
-            <select id="defaultQuality"></select>
+            <label class="field-label">首选下载音质</label>
+            <select id="defaultQuality" onchange="onDefaultQualityChanged()"></select>
           </div>
 
-          <div class="setting-row" style="padding-bottom:0;">
+          <div class="setting-row" style="border-bottom:none;padding-bottom:2px;">
             <div>
               <div class="setting-title">音质缺失时自动降级</div>
-              <div class="hint">若歌曲无母带档位，自动按 母带 → Hi-Res → 无损 FLAC → 320k MP3 选取最高可用档位</div>
+              <div class="hint">首选音质不可用或对应后缀被排除时，按下方你自定义的降级顺序依次尝试</div>
             </div>
-            <label class="toggle"><input type="checkbox" id="autoDowngrade" /><span class="toggle-slider"></span></label>
+            <label class="toggle"><input type="checkbox" id="autoDowngrade" onchange="renderDowngradeOrderUI()" /><span class="toggle-slider"></span></label>
           </div>
+
+          <div class="downgrade-wrap" id="downgradeConfigWrap">
+            <div class="downgrade-toolbar">
+              <div>
+                <div class="setting-title" style="font-size:13px;">自定义降级顺序</div>
+                <div class="hint">拖拽行或点 ↑ ↓ 调整先后顺序；取消勾选可在自动降级时跳过该音质档位（调整后点击「保存设置」生效）</div>
+              </div>
+              <div class="preset-group">
+                <button class="chip" type="button" onclick="applyDowngradePreset('stereo')">推荐：立体声无损→320k</button>
+                <button class="chip" type="button" onclick="applyDowngradePreset('lossless')">仅无损档位</button>
+                <button class="chip" type="button" onclick="applyDowngradePreset('all')">恢复默认全档位</button>
+              </div>
+            </div>
+
+            <div class="chain-preview" id="downgradeChainPreview"></div>
+            <div class="order-list" id="downgradeOrderList"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-label">
+          <span>排除指定后缀的歌曲</span>
+          <span id="excludedSummaryBadge" class="badge badge-muted">未排除任何后缀</span>
+        </div>
+        <div class="card">
+          <div class="downgrade-toolbar" style="margin-bottom:4px;">
+            <div class="hint" style="margin-top:0;">
+              勾选想要<strong>排除</strong>的音频后缀名：下载与降级时将自动跳过这些后缀；若某首歌曲只提供被排除的后缀，也会直接在搜索与推荐列表中过滤掉（修改后请点「保存设置」）。
+            </div>
+            <div class="preset-group">
+              <button class="chip" type="button" onclick="applyExcludePreset('lossy')">一键排除全部有损</button>
+              <button class="chip" type="button" onclick="applyExcludePreset('ape')">仅排除 .ape</button>
+              <button class="chip" type="button" onclick="applyExcludePreset('none')">清空排除</button>
+            </div>
+          </div>
+          <div class="ext-grid" id="excludedExtGrid"></div>
         </div>
       </div>
 
@@ -1451,26 +1702,86 @@
 
 <script>
 const QUALITY_LABELS = {
-  "超清母带": "超清母带 (最高优先级 · 网易超清母带 / QQ酷我臻品母带)",
   "臻品母带": "臻品母带 (24bit/192kHz 母带级 · 推荐默认)",
-  "沉浸环绕声": "沉浸环绕声",
-  "高清环绕声": "高清环绕声",
+  "超清母带": "超清母带 (24bit/192kHz 网易母带级)",
+  "hires": "Hi-Res 高解析无损 (24bit/96kHz FLAC)",
+  "flac": "FLAC 标准无损 (16bit/44.1kHz)",
   "臻品全景声 7.1.4": "臻品全景声 7.1.4",
   "臻品全景声 5.1": "臻品全景声 5.1",
   "臻品全景声": "臻品全景声",
-  "hires": "Hi-Res 高解析无损 (24bit/96kHz FLAC)",
-  "flac": "FLAC 标准无损 (16bit/44.1kHz)",
+  "沉浸环绕声": "沉浸环绕声",
+  "高清环绕声": "高清环绕声",
   "ape": "APE 无损压缩",
   "320kmp3": "320k MP3 (高品质有损)",
-  "128kmp3": "128k MP3 (标准音质)",
   "300kogg": "300k OGG",
   "192kogg": "192k OGG",
+  "192kaac": "192k AAC",
+  "128kmp3": "128k MP3 (标准音质)",
   "100kogg": "100k OGG",
   "96kogg": "96k OGG",
-  "192kaac": "192k AAC",
   "96kaac": "96k AAC",
   "48kaac": "48k AAC"
 };
+
+const QUALITY_SHORT_LABELS = {
+  "臻品母带": "臻品母带",
+  "超清母带": "超清母带",
+  "hires": "Hi-Res",
+  "flac": "FLAC 无损",
+  "臻品全景声 7.1.4": "全景声 7.1.4",
+  "臻品全景声 5.1": "全景声 5.1",
+  "臻品全景声": "臻品全景声",
+  "沉浸环绕声": "沉浸环绕声",
+  "高清环绕声": "高清环绕声",
+  "ape": "APE",
+  "320kmp3": "320k MP3",
+  "300kogg": "300k OGG",
+  "192kogg": "192k OGG",
+  "192kaac": "192k AAC",
+  "128kmp3": "128k MP3",
+  "100kogg": "100k OGG",
+  "96kogg": "96k OGG",
+  "96kaac": "96k AAC",
+  "48kaac": "48k AAC"
+};
+
+// 各音质档位对应的典型后缀特征（用于前端实时预览哪些档位会被后缀规则排除）
+const QUALITY_EXT_META = {
+  "臻品母带": { tag: ".flac / .mflac", rawExts: ["mflac", "flac"], outExts: ["flac"] },
+  "超清母带": { tag: ".flac", rawExts: ["flac"], outExts: ["flac"] },
+  "hires": { tag: ".flac / .mflac", rawExts: ["flac", "mflac"], outExts: ["flac"] },
+  "flac": { tag: ".flac / .mflac", rawExts: ["flac", "mflac"], outExts: ["flac"] },
+  "臻品全景声 7.1.4": { tag: ".mflac → .flac", rawExts: ["mflac"], outExts: ["flac"] },
+  "臻品全景声 5.1": { tag: ".mflac → .flac", rawExts: ["mflac"], outExts: ["flac"] },
+  "臻品全景声": { tag: ".mflac → .flac", rawExts: ["mflac"], outExts: ["flac"] },
+  "沉浸环绕声": { tag: ".flac", rawExts: ["flac"], outExts: ["flac"] },
+  "高清环绕声": { tag: ".flac", rawExts: ["flac"], outExts: ["flac"] },
+  "ape": { tag: ".ape", rawExts: ["ape"], outExts: ["ape"] },
+  "320kmp3": { tag: ".mp3", rawExts: ["mp3"], outExts: ["mp3"] },
+  "300kogg": { tag: ".ogg", rawExts: ["ogg"], outExts: ["ogg"] },
+  "192kogg": { tag: ".ogg / .mgg", rawExts: ["ogg", "mgg"], outExts: ["ogg"] },
+  "192kaac": { tag: ".m4a", rawExts: ["m4a"], outExts: ["m4a"] },
+  "128kmp3": { tag: ".mp3", rawExts: ["mp3"], outExts: ["mp3"] },
+  "100kogg": { tag: ".ogg", rawExts: ["ogg"], outExts: ["ogg"] },
+  "96kogg": { tag: ".mgg → .ogg", rawExts: ["mgg"], outExts: ["ogg"] },
+  "96kaac": { tag: ".m4a", rawExts: ["m4a"], outExts: ["m4a"] },
+  "48kaac": { tag: ".m4a / .aac", rawExts: ["m4a", "aac"], outExts: ["m4a", "aac"] }
+};
+
+const AUDIO_EXTENSIONS_META = [
+  { ext: "flac", title: "FLAC 无损", desc: "标准无损 / Hi-Res / 母带落盘后缀", primary: true },
+  { ext: "mflac", title: "MFLAC 加密源", desc: "QQ / 酷我加密无损源（落盘自动解密为 .flac）", primary: false },
+  { ext: "ape", title: "APE 无损", desc: "旧式无损压缩（部分网页与手机端不支持播放）", primary: true },
+  { ext: "wav", title: "WAV 无损", desc: "无压缩 PCM 波形音频", primary: true },
+  { ext: "mp3", title: "MP3 有损", desc: "320k / 128k 通用有损音频", primary: true },
+  { ext: "ogg", title: "OGG 有损", desc: "Vorbis 有损音频（含解密落盘后的 .ogg）", primary: true },
+  { ext: "mgg", title: "MGG 加密源", desc: "QQ / 酷我加密 OGG 源（落盘自动解密为 .ogg）", primary: false },
+  { ext: "m4a", title: "M4A 有损", desc: "QQ 音乐 AAC 封装音频（192k / 96k / 48k）", primary: true },
+  { ext: "aac", title: "AAC 有损", desc: "酷我低码率原始 AAC 音频", primary: true },
+  { ext: "wma", title: "WMA 有损", desc: "旧版 Windows Media 有损音频", primary: true }
+];
+
+const DEFAULT_QUALITY_ORDER = Object.keys(QUALITY_LABELS);
 
 const ALL_SOURCES = [
   { id: "kuwo", short: "酷我", avatarClass: "plat-kuwo", name: "酷我音乐", defaultFree: true, desc: "默认免登录音源，支持臻品母带 / Hi-Res / 无损 FLAC" },
@@ -1503,6 +1814,12 @@ let currentLoginPlatform = "";
 let qrPollTimer = null;
 let currentQrId = "";
 let browserParentPath = "";
+
+let allKnownQualities = DEFAULT_QUALITY_ORDER.slice();
+let workingQualityOrder = DEFAULT_QUALITY_ORDER.slice();
+let workingDisabledQualities = new Set();
+let workingExcludedExtensions = new Set();
+let dragSrcIndex = null;
 
 function showToast(msg) {
   const el = document.getElementById("toast");
@@ -1576,9 +1893,12 @@ async function refreshAuthAndSettings() {
 }
 
 function populateQualityOptions(list) {
+  if (Array.isArray(list) && list.length > 0) {
+    allKnownQualities = list.slice();
+  }
   const sel = document.getElementById("defaultQuality");
   sel.innerHTML = "";
-  list.forEach(q => {
+  allKnownQualities.forEach(q => {
     const opt = document.createElement("option");
     opt.value = q;
     opt.textContent = QUALITY_LABELS[q] || q;
@@ -1687,10 +2007,403 @@ function renderSettings(s) {
   document.getElementById("duplicateStrategy").value = s.duplicateStrategy || "cancel";
   document.getElementById("maxConcurrent").value = s.maxConcurrent || 3;
 
+  // 同步降级顺序、跳过档位与排除后缀
+  const savedOrder = Array.isArray(s.qualityDowngradeOrder) ? s.qualityDowngradeOrder : [];
+  const mergedOrder = [];
+  savedOrder.forEach(q => {
+    if (allKnownQualities.includes(q) && !mergedOrder.includes(q)) mergedOrder.push(q);
+  });
+  allKnownQualities.forEach(q => {
+    if (!mergedOrder.includes(q)) mergedOrder.push(q);
+  });
+  workingQualityOrder = mergedOrder;
+
+  workingDisabledQualities = new Set(
+    (Array.isArray(s.disabledQualities) ? s.disabledQualities : [])
+      .filter(q => allKnownQualities.includes(q) && q !== (s.defaultQuality || "臻品母带"))
+  );
+  workingExcludedExtensions = new Set(
+    (Array.isArray(s.excludedExtensions) ? s.excludedExtensions : [])
+      .map(e => String(e).trim().replace(/^\./, "").toLowerCase())
+      .filter(Boolean)
+  );
+
+  renderExcludedExtensionsUI();
+  renderDowngradeOrderUI();
+
   document.getElementById("showSourcePrefix").checked = s.showSourcePrefix !== false;
   renderSourceConfigList(s);
   renderDailySection(s);
   renderSearchFilterOptions(s);
+}
+
+// =============================================================================
+// 自定义音质降级顺序 & 排除音频后缀
+// =============================================================================
+function isQualityBlockedByExcludedExt(quality) {
+  const meta = QUALITY_EXT_META[quality];
+  if (!meta || workingExcludedExtensions.size === 0) return false;
+  // 若该档位所有可能的源后缀或落盘后缀都命中排除集合，则该档位完全不可用
+  const rawAllBlocked = meta.rawExts.every(ext => workingExcludedExtensions.has(ext));
+  const outAllBlocked = meta.outExts.every(ext => workingExcludedExtensions.has(ext));
+  return rawAllBlocked || outAllBlocked;
+}
+
+function onDefaultQualityChanged() {
+  const primary = document.getElementById("defaultQuality").value;
+  workingDisabledQualities.delete(primary);
+  // 若首选音质在顺序列表中排在较后位置，当它上面还有档位时保留用户自由，或者如果它原本不在第一位提示清晰标签
+  renderDowngradeOrderUI();
+}
+
+function setAsPrimaryQuality(quality) {
+  document.getElementById("defaultQuality").value = quality;
+  workingDisabledQualities.delete(quality);
+  // 将该首选音质同时置顶到顺序表第 1 位，符合直觉地让后续所有已勾选档位都可参与降级
+  const idx = workingQualityOrder.indexOf(quality);
+  if (idx > 0) {
+    workingQualityOrder.splice(idx, 1);
+    workingQualityOrder.unshift(quality);
+  }
+  renderDowngradeOrderUI();
+}
+
+function moveQualityInOrder(index, delta) {
+  const target = index + delta;
+  if (target < 0 || target >= workingQualityOrder.length) return;
+  const tmp = workingQualityOrder[index];
+  workingQualityOrder[index] = workingQualityOrder[target];
+  workingQualityOrder[target] = tmp;
+  renderDowngradeOrderUI();
+}
+
+function applyDowngradePreset(mode) {
+  if (mode === "stereo") {
+    const preferred = [
+      "臻品母带", "超清母带", "hires", "flac", "320kmp3",
+      "臻品全景声 7.1.4", "臻品全景声 5.1", "臻品全景声", "沉浸环绕声", "高清环绕声",
+      "ape", "300kogg", "192kogg", "192kaac", "128kmp3", "100kogg", "96kogg", "96kaac", "48kaac"
+    ];
+    workingQualityOrder = preferred.filter(q => allKnownQualities.includes(q));
+    allKnownQualities.forEach(q => { if (!workingQualityOrder.includes(q)) workingQualityOrder.push(q); });
+    const allow = new Set(["臻品母带", "超清母带", "hires", "flac", "320kmp3"]);
+    document.getElementById("defaultQuality").value = "臻品母带";
+    document.getElementById("autoDowngrade").checked = true;
+    workingDisabledQualities = new Set(workingQualityOrder.filter(q => !allow.has(q)));
+    showToast("已套用「立体声无损 → 320k」顺序，点击「保存设置」生效");
+  } else if (mode === "lossless") {
+    const preferred = [
+      "臻品母带", "超清母带", "hires", "flac",
+      "臻品全景声 7.1.4", "臻品全景声 5.1", "臻品全景声", "沉浸环绕声", "高清环绕声",
+      "ape", "320kmp3", "300kogg", "192kogg", "192kaac", "128kmp3", "100kogg", "96kogg", "96kaac", "48kaac"
+    ];
+    workingQualityOrder = preferred.filter(q => allKnownQualities.includes(q));
+    allKnownQualities.forEach(q => { if (!workingQualityOrder.includes(q)) workingQualityOrder.push(q); });
+    const allow = new Set(["臻品母带", "超清母带", "hires", "flac"]);
+    document.getElementById("defaultQuality").value = "臻品母带";
+    document.getElementById("autoDowngrade").checked = true;
+    workingDisabledQualities = new Set(workingQualityOrder.filter(q => !allow.has(q)));
+    showToast("已套用「仅无损档位」顺序，点击「保存设置」生效");
+  } else {
+    workingQualityOrder = allKnownQualities.slice();
+    workingDisabledQualities.clear();
+    document.getElementById("autoDowngrade").checked = true;
+    showToast("已恢复全部 19 档默认顺序，点击「保存设置」生效");
+  }
+  renderDowngradeOrderUI();
+}
+
+function renderDowngradeOrderUI() {
+  const wrap = document.getElementById("downgradeConfigWrap");
+  const preview = document.getElementById("downgradeChainPreview");
+  const listEl = document.getElementById("downgradeOrderList");
+  if (!wrap || !preview || !listEl) return;
+
+  const primary = document.getElementById("defaultQuality").value || "臻品母带";
+  const autoDown = document.getElementById("autoDowngrade").checked;
+  wrap.classList.toggle("disabled-area", !autoDown);
+
+  const primaryIdx = workingQualityOrder.indexOf(primary);
+
+  // 1. 渲染顶部实时生效降级链路预览
+  preview.innerHTML = "";
+  const labelSpan = document.createElement("span");
+  labelSpan.style.fontWeight = "600";
+  labelSpan.textContent = autoDown ? "当前生效降级链路：" : "自动降级已关闭（仅请求首选）：";
+  preview.appendChild(labelSpan);
+
+  const effectiveChain = [];
+  if (!isQualityBlockedByExcludedExt(primary)) {
+    effectiveChain.push({ q: primary, isPrimary: true });
+  }
+  if (autoDown && primaryIdx >= 0) {
+    for (let i = primaryIdx + 1; i < workingQualityOrder.length; i++) {
+      const q = workingQualityOrder[i];
+      if (!workingDisabledQualities.has(q) && !isQualityBlockedByExcludedExt(q)) {
+        effectiveChain.push({ q, isPrimary: false });
+      }
+    }
+  }
+
+  if (effectiveChain.length === 0) {
+    const warn = document.createElement("span");
+    warn.style.color = "var(--red)";
+    warn.textContent = "当前首选及后续降级音质均已被排除或跳过，请调整后缀排除或启用至少一个档位";
+    preview.appendChild(warn);
+  } else {
+    effectiveChain.forEach((item, idx) => {
+      if (idx > 0) {
+        const arr = document.createElement("span");
+        arr.className = "chain-arrow";
+        arr.textContent = "→";
+        preview.appendChild(arr);
+      }
+      const pill = document.createElement("span");
+      pill.className = "chain-pill" + (item.isPrimary ? " primary" : "");
+      pill.textContent = (item.isPrimary ? "★ " : "") + (QUALITY_SHORT_LABELS[item.q] || item.q);
+      preview.appendChild(pill);
+    });
+  }
+
+  // 2. 渲染可拖拽 + 上下移 + 勾选开关列表
+  listEl.innerHTML = "";
+  let stepCounter = 0;
+
+  workingQualityOrder.forEach((q, idx) => {
+    const isPrimary = q === primary;
+    const isAbovePrimary = primaryIdx >= 0 && idx < primaryIdx;
+    const isExtBlocked = isQualityBlockedByExcludedExt(q);
+    const isEnabled = isPrimary || !workingDisabledQualities.has(q);
+
+    let stepBadgeClass = "badge-muted";
+    let stepBadgeText = "";
+    if (isExtBlocked) {
+      stepBadgeClass = "badge-warn";
+      stepBadgeText = "后缀已排除";
+    } else if (isPrimary) {
+      stepBadgeClass = "badge-ink";
+      stepBadgeText = "★ 首选起点";
+    } else if (!autoDown) {
+      stepBadgeClass = "badge-muted";
+      stepBadgeText = "未开启降级";
+    } else if (isAbovePrimary) {
+      stepBadgeClass = "badge-muted";
+      stepBadgeText = "排在首选前（跳过）";
+    } else if (!isEnabled) {
+      stepBadgeClass = "badge-muted";
+      stepBadgeText = "已跳过";
+    } else {
+      stepCounter += 1;
+      stepBadgeClass = "badge-info";
+      stepBadgeText = `降级 #${stepCounter}`;
+    }
+
+    const row = document.createElement("div");
+    row.className = "order-item"
+      + (isPrimary ? " is-primary" : "")
+      + ((isExtBlocked || (!isPrimary && (!isEnabled || isAbovePrimary || !autoDown))) ? " is-muted" : "");
+    row.draggable = true;
+
+    row.ondragstart = (ev) => {
+      dragSrcIndex = idx;
+      ev.dataTransfer.effectAllowed = "move";
+      try { ev.dataTransfer.setData("text/plain", String(idx)); } catch (e) {}
+    };
+    row.ondragover = (ev) => {
+      ev.preventDefault();
+      ev.dataTransfer.dropEffect = "move";
+      row.classList.add("drag-over");
+    };
+    row.ondragleave = () => row.classList.remove("drag-over");
+    row.ondrop = (ev) => {
+      ev.preventDefault();
+      row.classList.remove("drag-over");
+      if (dragSrcIndex === null || dragSrcIndex === idx) return;
+      const moved = workingQualityOrder.splice(dragSrcIndex, 1)[0];
+      workingQualityOrder.splice(idx, 0, moved);
+      dragSrcIndex = null;
+      renderDowngradeOrderUI();
+    };
+    row.ondragend = () => {
+      dragSrcIndex = null;
+      listEl.querySelectorAll(".drag-over").forEach(el => el.classList.remove("drag-over"));
+    };
+
+    const left = document.createElement("div");
+    left.className = "order-left";
+
+    const handle = document.createElement("span");
+    handle.className = "drag-handle";
+    handle.title = "按住拖拽调整顺序";
+    handle.textContent = "⋮⋮";
+
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.className = "order-check";
+    chk.checked = isEnabled;
+    chk.disabled = isPrimary;
+    chk.title = isPrimary ? "首选音质默认启用" : "取消勾选则在自动降级时跳过该档位";
+    chk.onchange = () => {
+      if (chk.checked) {
+        workingDisabledQualities.delete(q);
+      } else {
+        workingDisabledQualities.add(q);
+      }
+      renderDowngradeOrderUI();
+    };
+
+    const title = document.createElement("span");
+    title.className = "order-title";
+    title.textContent = QUALITY_LABELS[q] || q;
+
+    const extMeta = QUALITY_EXT_META[q];
+    const extTag = document.createElement("span");
+    extTag.className = "order-ext-tag";
+    extTag.textContent = extMeta ? extMeta.tag : "";
+
+    left.append(handle, chk, title);
+    if (extMeta) left.appendChild(extTag);
+
+    const right = document.createElement("div");
+    right.className = "order-right";
+
+    const badge = document.createElement("span");
+    badge.className = "badge " + stepBadgeClass;
+    badge.style.fontSize = "11px";
+    badge.style.padding = "1.5px 7px";
+    badge.textContent = stepBadgeText;
+    right.appendChild(badge);
+
+    if (!isPrimary) {
+      const setPrimaryBtn = document.createElement("button");
+      setPrimaryBtn.type = "button";
+      setPrimaryBtn.className = "mini-btn";
+      setPrimaryBtn.textContent = "设为首选";
+      setPrimaryBtn.onclick = () => setAsPrimaryQuality(q);
+      right.appendChild(setPrimaryBtn);
+    }
+
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "mini-btn";
+    upBtn.textContent = "↑";
+    upBtn.title = "上移";
+    upBtn.disabled = idx === 0;
+    upBtn.onclick = () => moveQualityInOrder(idx, -1);
+
+    const downBtn = document.createElement("button");
+    downBtn.type = "button";
+    downBtn.className = "mini-btn";
+    downBtn.textContent = "↓";
+    downBtn.title = "下移";
+    downBtn.disabled = idx === workingQualityOrder.length - 1;
+    downBtn.onclick = () => moveQualityInOrder(idx, 1);
+
+    right.append(upBtn, downBtn);
+    row.append(left, right);
+    listEl.appendChild(row);
+  });
+}
+
+function canExcludeExtensionSet(nextSet) {
+  const primaryExts = AUDIO_EXTENSIONS_META.filter(m => m.primary).map(m => m.ext);
+  return primaryExts.some(ext => !nextSet.has(ext));
+}
+
+function toggleExcludedExt(ext) {
+  const next = new Set(workingExcludedExtensions);
+  if (next.has(ext)) {
+    next.delete(ext);
+  } else {
+    next.add(ext);
+    if (!canExcludeExtensionSet(next)) {
+      showToast("不能排除全部音频输出后缀，请至少保留 1 种格式（如 .flac 或 .mp3）");
+      return;
+    }
+  }
+  workingExcludedExtensions = next;
+  renderExcludedExtensionsUI();
+  renderDowngradeOrderUI();
+}
+
+function applyExcludePreset(mode) {
+  if (mode === "lossy") {
+    workingExcludedExtensions = new Set(["mp3", "ogg", "mgg", "m4a", "aac", "wma"]);
+    showToast("已勾选排除全部有损后缀（仅保留无损），请点击「保存设置」生效");
+  } else if (mode === "ape") {
+    workingExcludedExtensions = new Set(["ape"]);
+    showToast("已勾选排除 .ape 后缀，请点击「保存设置」生效");
+  } else {
+    workingExcludedExtensions.clear();
+    showToast("已清空后缀排除规则，请点击「保存设置」生效");
+  }
+  renderExcludedExtensionsUI();
+  renderDowngradeOrderUI();
+}
+
+function renderExcludedExtensionsUI() {
+  const grid = document.getElementById("excludedExtGrid");
+  const badge = document.getElementById("excludedSummaryBadge");
+  if (!grid || !badge) return;
+
+  if (workingExcludedExtensions.size === 0) {
+    badge.className = "badge badge-muted";
+    badge.textContent = "未排除任何后缀";
+  } else {
+    badge.className = "badge badge-warn";
+    const listStr = Array.from(workingExcludedExtensions).map(e => "." + e).join(" / ");
+    badge.textContent = `已排除 ${workingExcludedExtensions.size} 个：${listStr}`;
+  }
+
+  grid.innerHTML = "";
+  AUDIO_EXTENSIONS_META.forEach(item => {
+    const isExcluded = workingExcludedExtensions.has(item.ext);
+    const card = document.createElement("div");
+    card.className = "ext-item" + (isExcluded ? " excluded" : "");
+
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.className = "ext-check";
+    chk.checked = isExcluded;
+
+    const body = document.createElement("div");
+    body.style.minWidth = "0";
+
+    const head = document.createElement("div");
+    head.className = "ext-head";
+
+    const code = document.createElement("span");
+    code.className = "ext-code";
+    code.textContent = "." + item.ext;
+
+    const name = document.createElement("span");
+    name.className = "ext-name";
+    name.textContent = item.title;
+
+    head.append(code, name);
+    if (isExcluded) {
+      const tag = document.createElement("span");
+      tag.className = "badge badge-warn";
+      tag.style.padding = "0 6px";
+      tag.style.fontSize = "10.5px";
+      tag.textContent = "排除";
+      head.appendChild(tag);
+    }
+
+    const desc = document.createElement("div");
+    desc.className = "hint";
+    desc.style.marginTop = "3px";
+    desc.textContent = item.desc;
+
+    body.append(head, desc);
+    card.append(chk, body);
+
+    card.onclick = (ev) => {
+      ev.preventDefault();
+      toggleExcludedExt(item.ext);
+    };
+    grid.appendChild(card);
+  });
 }
 
 function renderSourceConfigList(s) {
@@ -1998,6 +2711,9 @@ function collectBasePayload(overrides = {}) {
     saveDir: document.getElementById("saveDir").value.trim(),
     defaultQuality: document.getElementById("defaultQuality").value,
     autoDowngrade: document.getElementById("autoDowngrade").checked,
+    qualityDowngradeOrder: workingQualityOrder.length ? workingQualityOrder.slice() : (base.qualityDowngradeOrder || allKnownQualities),
+    disabledQualities: Array.from(workingDisabledQualities),
+    excludedExtensions: Array.from(workingExcludedExtensions),
     clearAfterDownload: document.getElementById("clearAfterDownload").checked,
     enabledPlatforms: validEnabled.length ? validEnabled : ["kuwo"],
     saveOnFavorite: document.getElementById("saveOnFavorite").checked,

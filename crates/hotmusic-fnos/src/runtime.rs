@@ -33,7 +33,7 @@ use hotdownloader_core::task::state::{TaskEventSink, TaskState};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
-use crate::config::{FnOsEnvironment, FnOsSettings, SUPPORTED_PLATFORMS};
+use crate::config::{FnOsEnvironment, FnOsSettings, PRIMARY_OUTPUT_EXTENSIONS, SUPPORTED_PLATFORMS};
 use crate::recommend::{
     platform_cn_name, today_date_cn, DailyRecommendBundle, PlaylistAndRecommendStore,
     DOWNLOAD_PLAYLIST_GUID,
@@ -422,6 +422,19 @@ impl AppRuntime {
             }
         }
 
+        // 3. 校验排除后缀：至少保留 1 种可落盘的主输出音频后缀
+        let norm_exts: Vec<String> = next
+            .excluded_extensions
+            .iter()
+            .map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase())
+            .collect();
+        let has_playable_ext = PRIMARY_OUTPUT_EXTENSIONS
+            .iter()
+            .any(|ext| !norm_exts.iter().any(|x| x == ext));
+        if !has_playable_ext {
+            return Err("不能排除全部音频后缀，请至少保留 1 种可下载格式（如 .flac 或 .mp3）".into());
+        }
+
         let prev = self.env.get();
         let saved = self.env.update(next)?;
         self.engine.set_concurrency(saved.max_concurrent);
@@ -737,7 +750,10 @@ impl AppRuntime {
                     if let Some(songs) = arr {
                         let items: Vec<_> = songs
                             .iter()
-                            .filter_map(|s| entry_from_core_song(&plat_name, s))
+                            .filter_map(|s| {
+                                entry_from_core_song(&plat_name, s)
+                                    .and_then(|e| settings.filter_track_entry(e))
+                            })
                             .collect();
                         if !items.is_empty() {
                             per_platform.push(items);
@@ -767,10 +783,20 @@ impl AppRuntime {
         override_quality: Option<&str>,
     ) -> Result<TaskRecord, String> {
         let settings = self.env.get();
+        let filtered_entry = settings
+            .filter_track_entry(entry.clone())
+            .ok_or_else(|| "该歌曲仅提供已被排除的音频后缀格式，已跳过下载".to_string())?;
+        if let Some(q) = override_quality.filter(|s| !s.is_empty()) {
+            if entry.qualities.iter().any(|item| item.quality == q)
+                && !filtered_entry.qualities.iter().any(|item| item.quality == q)
+            {
+                return Err(format!("音质「{q}」对应的音频后缀已被排除"));
+            }
+        }
         let _ = std::fs::create_dir_all(&settings.save_dir);
         let desired_quality = match override_quality {
             Some(q) if !q.is_empty() => q.to_string(),
-            _ => settings.effective_desired_quality(&entry.platform),
+            _ => settings.effective_desired_quality(&filtered_entry.platform),
         };
         let dup_action = match settings.duplicate_strategy.as_str() {
             "overwrite" => Some(DuplicateAction::Overwrite),
@@ -782,7 +808,7 @@ impl AppRuntime {
         let res = service
             .create_automatic_task(
                 CreateTaskRequest {
-                    song: entry.to_song_input(),
+                    song: filtered_entry.to_song_input(),
                     desired_quality,
                     duplicate_action: dup_action,
                 },
