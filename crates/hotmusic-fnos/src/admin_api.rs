@@ -27,8 +27,8 @@ use serde_json::{json, Value};
 use crate::config::{detect_fnos_music_dirs, FnOsSettings, ALL_AUDIO_EXTENSIONS, ALL_QUALITIES};
 use crate::fnmusic_proxy::serve_local_file_with_range;
 use crate::recommend::DOWNLOAD_PLAYLIST_GUID;
-use crate::registry::{entry_from_core_song, make_disguised_guid};
-use crate::runtime::AppRuntime;
+use crate::registry::make_disguised_guid;
+use crate::runtime::{AppRuntime, OnlineSearchError};
 use crate::upstream::{json_error, json_ok, HttpBody};
 
 const WEBUI_HTML: &str = include_str!("webui.html");
@@ -546,56 +546,72 @@ pub async fn handle_admin_request(
         });
     }
 
-    // 8. 管理页内搜歌（支持临时指定单一已认证音源或按全局启用音源）& 保存单曲到设定目录 & 手动触发飞牛曲库扫描
+    // 8. 管理页内搜歌（支持分页、每页条数、临时指定单一已认证音源或按全局启用音源）& 保存单曲到设定目录 & 手动触发飞牛曲库扫描
     if method == Method::POST && path == "/api/test/search" {
         return Ok(match read_json_body(req).await {
             Ok(v) => {
                 let keyword = v["keyword"].as_str().unwrap_or("").trim().to_string();
                 let specific_plat = v["platform"].as_str().unwrap_or("").trim().to_string();
-                let entries = if matches!(
-                    specific_plat.as_str(),
-                    "kuwo" | "qqmusic" | "netease" | "kugou"
-                ) && !keyword.is_empty()
-                {
-                    if specific_plat != "kuwo" && !runtime.is_platform_logged_in_fast(&specific_plat) {
-                        return Ok(json_error(
-                            StatusCode::BAD_REQUEST,
-                            "该音源尚未认证登录，请先在「音源认证」中完成登录",
-                        ));
-                    }
-                    let settings = runtime.env.get();
-                    let sep = settings.artist_separator.clone();
-                    let limit = settings.search_limit_per_platform;
-                    let netease_cookie = runtime.netease_store.cookie().unwrap_or_default();
-                    let raw = match specific_plat.as_str() {
-                        "kuwo" => platforms::kuwo::search::search_songs(&sep, keyword, 1, limit).await,
-                        "qqmusic" => platforms::qqmusic::search::search_songs(&sep, keyword, 1, limit).await,
-                        "netease" => platforms::netease::search::search_songs(&sep, keyword, 1, limit, &netease_cookie).await,
-                        "kugou" => platforms::kugou::search::search_songs(&sep, keyword, 1, limit).await,
-                        _ => Err("不支持的平台".into()),
-                    };
-                    match raw {
-                        Ok(s) => {
-                            let parsed: Value = serde_json::from_str(&s).unwrap_or_else(|_| json!({}));
-                            let items: Vec<_> = parsed["songs"]
-                                .as_array()
-                                .or_else(|| parsed.as_array())
-                                .cloned()
-                                .unwrap_or_default()
-                                .iter()
-                                .filter_map(|item| {
-                                    entry_from_core_song(&specific_plat, item)
-                                        .and_then(|e| settings.filter_track_entry(e))
-                                })
-                                .collect();
-                            runtime.registry.upsert_many(items)
-                        }
-                        Err(e) => return Ok(json_error(StatusCode::BAD_GATEWAY, &e)),
-                    }
+                let page = v["page"]
+                    .as_u64()
+                    .or_else(|| v["page"].as_str().and_then(|s| s.parse().ok()))
+                    .unwrap_or(1)
+                    .clamp(1, 100) as usize;
+                let page_size = v["pageSize"]
+                    .as_u64()
+                    .or_else(|| v["pageSize"].as_str().and_then(|s| s.parse().ok()))
+                    .or_else(|| v["limit"].as_u64())
+                    .unwrap_or(20)
+                    .clamp(5, 100) as usize;
+                let refresh = v["refresh"].as_bool().unwrap_or(false);
+
+                if keyword.is_empty() {
+                    return Ok(json_ok(json!({
+                        "ok": true,
+                        "tracks": [],
+                        "page": 1,
+                        "pageSize": page_size,
+                        "loadedTotal": 0,
+                        "loadedPages": 0,
+                        "hasMore": false,
+                        "totalHint": Value::Null,
+                    })));
+                }
+
+                let offset = (page - 1).saturating_mul(page_size);
+                let plat_opt = if specific_plat.is_empty() {
+                    None
                 } else {
-                    runtime.search_online_tracks(&keyword, 1).await
+                    Some(specific_plat.as_str())
                 };
-                json_ok(json!({ "ok": true, "tracks": entries }))
+                match runtime
+                    .search_online_window(&keyword, plat_opt, offset, page_size, true, refresh)
+                    .await
+                {
+                    Ok(win) => {
+                        let loaded_pages = if win.loaded_total == 0 {
+                            0
+                        } else {
+                            win.loaded_total.div_ceil(page_size)
+                        };
+                        json_ok(json!({
+                            "ok": true,
+                            "tracks": win.tracks,
+                            "page": page,
+                            "pageSize": page_size,
+                            "loadedTotal": win.loaded_total,
+                            "loadedPages": loaded_pages,
+                            "hasMore": win.has_more,
+                            "totalHint": win.upstream_total_hint,
+                        }))
+                    }
+                    Err(OnlineSearchError::BadRequest(msg)) => {
+                        json_error(StatusCode::BAD_REQUEST, &msg)
+                    }
+                    Err(OnlineSearchError::Upstream(msg)) => {
+                        json_error(StatusCode::BAD_GATEWAY, &msg)
+                    }
+                }
             }
             Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
         });

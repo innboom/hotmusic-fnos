@@ -5,6 +5,35 @@ const crypto = require('crypto');
 
 const rootDir = path.resolve(__dirname, '..');
 const fpkDir = path.join(rootDir, 'fpk');
+const cargoTomlPath = path.join(rootDir, 'crates', 'hotmusic-fnos', 'Cargo.toml');
+const manifestPath = path.join(fpkDir, 'manifest');
+
+// Support `--bump` to auto-increment patch version across Cargo.toml and fpk/manifest
+const cliArgs = process.argv.slice(2);
+const wantBump = cliArgs.includes('--bump');
+const positionalOut = cliArgs.find(a => !a.startsWith('--'));
+
+if (wantBump) {
+  const curManifest = fs.readFileSync(manifestPath, 'utf8');
+  const m = curManifest.match(/^version\s*=\s*(\d+)\.(\d+)\.(\d+)/m);
+  if (m) {
+    const nextVer = `${m[1]}.${m[2]}.${Number(m[3]) + 1}`;
+    fs.writeFileSync(
+      manifestPath,
+      curManifest.replace(/^version\s*=\s*\S+/m, `version               = ${nextVer}`),
+      'utf8'
+    );
+    if (fs.existsSync(cargoTomlPath)) {
+      const curCargo = fs.readFileSync(cargoTomlPath, 'utf8');
+      fs.writeFileSync(
+        cargoTomlPath,
+        curCargo.replace(/^version\s*=\s*"[^"]+"/m, `version = "${nextVer}"`),
+        'utf8'
+      );
+    }
+    console.log(`Bumped version -> ${nextVer}`);
+  }
+}
 
 function writeOctalField(buf, offset, length, value) {
   const str = value.toString(8).padStart(length - 1, '0') + '\0';
@@ -88,7 +117,7 @@ manifestText += '\n';
 
 const versionMatch = manifestText.match(/^version\s*=\s*(\S+)/m);
 const version = versionMatch ? versionMatch[1] : '1.2.0';
-const outPath = process.argv[2] || path.resolve(rootDir, '..', `hotmusic-fnos-${version}.fpk`);
+const outPath = positionalOut || path.resolve(rootDir, '..', `hotmusic-fnos-${version}.fpk`);
 
 // 3. Build outer .fpk
 const cmdFiles = [

@@ -25,7 +25,7 @@ use crate::registry::{
     build_fnmusic_lyric_list_payload, build_fnmusic_metadata_payload, build_fnmusic_track_vo,
     normalize_online_guid, now_secs, OnlineTrackEntry,
 };
-use crate::runtime::AppRuntime;
+use crate::runtime::{AppRuntime, OnlineSearchWindow};
 use crate::upstream::{copy_response_headers, json_error, json_ok, json_status, HttpBody};
 
 const APP_ICON_PNG: &[u8] = include_bytes!("../../../fpk/ICON_256.PNG");
@@ -346,24 +346,60 @@ pub async fn handle_proxy_request(
     Ok(runtime.upstream.forward_streaming(req).await)
 }
 
+/// 从无分页参数的飞牛网页版搜索词末尾解析可选快捷翻页语法（如 `甘心情愿 @2` -> `("甘心情愿", Some(2))`）。
+fn split_web_virtual_page(raw_keyword: &str) -> (String, Option<usize>) {
+    let trimmed = raw_keyword.trim();
+    if let Some((head, tail)) = trimmed.rsplit_once('@') {
+        let kw = head.trim();
+        let page_str = tail.trim();
+        if !kw.is_empty()
+            && !page_str.is_empty()
+            && head.ends_with(char::is_whitespace)
+            && page_str.bytes().all(|b| b.is_ascii_digit())
+        {
+            if let Ok(p) = page_str.parse::<usize>() {
+                if (1..=50).contains(&p) {
+                    return (kw.to_string(), Some(p));
+                }
+            }
+        }
+    }
+    (trimmed.to_string(), None)
+}
+
 async fn handle_search_track(req: Request<Incoming>, runtime: &Arc<AppRuntime>) -> Response<HttpBody> {
     let params = parse_query_map(req.uri().query());
-    let keyword = ["keyword", "q", "key", "word", "query"]
+    let raw_keyword = ["keyword", "q", "key", "word", "query"]
         .iter()
         .find_map(|k| params.get(*k))
         .map(|s| s.trim().to_string())
         .unwrap_or_default();
 
-    let page: u32 = params
-        .get("page")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(1)
-        .max(1);
-    let size: usize = params
-        .get("size")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(50)
-        .clamp(1, 200);
+    let settings = runtime.env.get();
+    let has_explicit_paging = params.contains_key("page") || params.contains_key("size");
+    let (keyword, virtual_web_page) = if has_explicit_paging {
+        (raw_keyword, None)
+    } else {
+        split_web_virtual_page(&raw_keyword)
+    };
+
+    let page: usize = if has_explicit_paging {
+        params
+            .get("page")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1)
+            .max(1)
+    } else {
+        virtual_web_page.unwrap_or(1)
+    };
+    let raw_size: Option<i64> = params.get("size").and_then(|s| s.parse().ok());
+    let size: usize = match raw_size {
+        Some(s) if s <= 0 => (settings.feiniu_search_result_limit as usize).clamp(15, 300),
+        Some(s) => (s as usize).clamp(1, 300),
+        None if has_explicit_paging => 50,
+        // 飞牛音乐网页版单曲搜索不带 page/size 且官方前端无翻页器，按用户设定的单次上限聚合填充
+        None => (settings.feiniu_search_result_limit as usize).clamp(15, 300),
+    };
 
     let path_and_query = req
         .uri()
@@ -371,11 +407,21 @@ async fn handle_search_track(req: Request<Incoming>, runtime: &Arc<AppRuntime>) 
         .map(|pq| pq.as_str())
         .unwrap_or("/music/api/v1/search/track");
 
+    // 若用户在飞牛网页版使用 `关键词 @2` 快捷翻到第 2+ 页，使用真实关键词请求上游本地结果以便精确计算本地段偏移
+    let upstream_pq_owned;
+    let upstream_pq = if virtual_web_page.is_some() {
+        let encoded_kw: String = url::form_urlencoded::byte_serialize(keyword.as_bytes()).collect();
+        upstream_pq_owned = format!("/music/api/v1/search/track?q={encoded_kw}");
+        upstream_pq_owned.as_str()
+    } else {
+        path_and_query
+    };
+
     // 若上游飞牛音乐已连接，先请求本地结果；若单测/离线模式无上游，则以空本地列表起步
     let (status, upstream_headers, mut upstream_json) = if runtime.upstream.has_upstream() {
         match runtime
             .upstream
-            .request_json(Method::GET, path_and_query, Some(req.headers()), None)
+            .request_json(Method::GET, upstream_pq, Some(req.headers()), None)
             .await
         {
             Ok(res) => res,
@@ -405,10 +451,6 @@ async fn handle_search_track(req: Request<Incoming>, runtime: &Arc<AppRuntime>) 
         return resp;
     }
 
-    // 拉取在线音源结果
-    let online_entries = runtime.search_online_tracks(&keyword, page).await;
-    let settings = runtime.env.get();
-
     if !upstream_json["data"].is_object() {
         upstream_json["data"] = json!({ "list": [], "total": 0 });
     }
@@ -426,24 +468,82 @@ async fn handle_search_track(req: Request<Incoming>, runtime: &Arc<AppRuntime>) 
         .map(|n| n as usize)
         .unwrap_or(local_list.len());
 
-    // 处理飞牛官方越界页重复返回第 1 页与全量返回的特性
-    let global_start = (page as usize - 1).saturating_mul(size);
+    // 处理飞牛官方越界页重复返回第 1 页与忽略 size 全量返回的特性
+    let global_start = (page - 1).saturating_mul(size);
+    let global_end = global_start.saturating_add(size);
     if global_start >= original_total {
         local_list.clear();
-    } else if local_list.len() > size {
-        let end = (global_start + size).min(local_list.len());
+    } else if local_list.len() > size || (page > 1 && local_list.len() == original_total) {
+        let end = global_end.min(local_list.len());
         local_list = local_list[global_start..end].to_vec();
+    } else {
+        let max_local_in_page = original_total.saturating_sub(global_start).min(size);
+        if local_list.len() > max_local_in_page {
+            local_list.truncate(max_local_in_page);
+        }
     }
 
+    // 本地优先全局布局：[本地 0..original_total) [在线 original_total..original_total+loaded_total)
     let remaining_slots = size.saturating_sub(local_list.len());
-    let online_vos: Vec<Value> = online_entries
+    let online_start = global_start.saturating_sub(original_total);
+    let allow_deep = if has_explicit_paging {
+        settings.feiniu_search_deep_page
+    } else {
+        true
+    };
+
+    let online_win = if remaining_slots > 0 {
+        runtime
+            .search_online_window(&keyword, None, online_start, remaining_slots, allow_deep, false)
+            .await
+            .unwrap_or(OnlineSearchWindow {
+                tracks: Vec::new(),
+                loaded_total: 0,
+                has_more: false,
+                upstream_total_hint: None,
+            })
+    } else if has_explicit_paging {
+        // 本页被本地曲库占满时，预探测首屏在线池以使 data.total > page * size，保证支持翻页的客户端允许继续翻到在线页
+        runtime
+            .search_online_window(&keyword, None, 0, 1, false, false)
+            .await
+            .map(|mut w| {
+                w.tracks.clear();
+                w
+            })
+            .unwrap_or(OnlineSearchWindow {
+                tracks: Vec::new(),
+                loaded_total: 0,
+                has_more: false,
+                upstream_total_hint: None,
+            })
+    } else {
+        OnlineSearchWindow {
+            tracks: Vec::new(),
+            loaded_total: 0,
+            has_more: false,
+            upstream_total_hint: None,
+        }
+    };
+
+    let online_vos: Vec<Value> = online_win
+        .tracks
         .iter()
-        .take(remaining_slots)
         .map(|entry| build_fnmusic_track_vo(entry, settings.show_source_prefix))
         .collect();
 
-    let new_total = original_total + online_entries.len();
     local_list.extend(online_vos);
+
+    let new_total = if has_explicit_paging {
+        let mut t = original_total + online_win.loaded_total;
+        if online_win.has_more && t <= global_end {
+            t = global_end + size;
+        }
+        t
+    } else {
+        // 飞牛网页版单曲搜索不发第 2 页请求，将 total 与本次实际交付条数对齐，避免顶部角标与实际列表条数不一致
+        local_list.len()
+    };
 
     upstream_json["data"]["list"] = Value::Array(local_list);
     upstream_json["data"]["total"] = json!(new_total);
@@ -741,6 +841,12 @@ async fn handle_favorite_track(
             )
         };
 
+        let fav_params = parse_query_map(req.uri().query());
+        let fav_page: usize = fav_params
+            .get("page")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1)
+            .max(1);
         if status == StatusCode::OK && upstream_json["code"].as_i64() == Some(0) {
             let favs = runtime.registry.list_favorites();
             if !favs.is_empty() {
@@ -751,9 +857,11 @@ async fn handle_favorite_track(
                     .as_array()
                     .cloned()
                     .unwrap_or_default();
-                let show_prefix = runtime.env.get().show_source_prefix;
-                for entry in &favs {
-                    list.insert(0, build_fnmusic_track_vo(entry, show_prefix));
+                if fav_page == 1 {
+                    let show_prefix = runtime.env.get().show_source_prefix;
+                    for entry in favs.iter().rev() {
+                        list.insert(0, build_fnmusic_track_vo(entry, show_prefix));
+                    }
                 }
                 let total = upstream_json["data"]["total"]
                     .as_u64()

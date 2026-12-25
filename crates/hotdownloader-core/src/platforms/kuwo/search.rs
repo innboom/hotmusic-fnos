@@ -66,7 +66,8 @@ pub async fn search_songs(
 
     let result = json!({
         "songs": songs,
-        "has_more": has_more
+        "has_more": has_more,
+        "total": total
     });
 
     serde_json::to_string(&result).map_err(|e| format!("序列化结果失败: {}", e))

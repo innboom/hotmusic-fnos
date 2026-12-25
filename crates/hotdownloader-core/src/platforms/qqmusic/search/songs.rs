@@ -81,5 +81,10 @@ async fn search_songs_with(
         .collect();
     // `meta.nextpage` 为 -1 表示最后一页。按上游字段判断，避免过滤歌曲后误判分页。
     let has_more = data["meta"]["nextpage"].as_i64().unwrap_or(-1) != -1;
-    Ok(json!({"songs": songs, "has_more": has_more}).to_string())
+    let total = data["meta"]["sum"]
+        .as_u64()
+        .or_else(|| data["meta"]["estimate_sum"].as_u64())
+        .or_else(|| body["song"]["totalnum"].as_u64())
+        .unwrap_or(0);
+    Ok(json!({"songs": songs, "has_more": has_more, "total": total}).to_string())
 }

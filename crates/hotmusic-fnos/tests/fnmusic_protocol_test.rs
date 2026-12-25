@@ -4,6 +4,7 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use bytes::Bytes;
+use futures_util::future::BoxFuture;
 use hotdownloader_core::task::contract::QualityItem;
 use hotmusic_fnos::admin_api::handle_admin_request;
 use hotmusic_fnos::fnmusic_proxy::{handle_proxy_request, serve_local_file_with_range};
@@ -11,7 +12,7 @@ use hotmusic_fnos::recommend::{
     today_date_cn, DailyRecommendBundle, DAILY_PLAYLIST_GUID, DOWNLOAD_PLAYLIST_GUID,
 };
 use hotmusic_fnos::registry::{make_disguised_guid, OnlineTrackEntry};
-use hotmusic_fnos::runtime::AppRuntime;
+use hotmusic_fnos::runtime::{AppRuntime, OnlineSearchBackend, RawPlatformSearchPage};
 use hotmusic_fnos::upstream::{UpstreamClient, UpstreamEndpoint};
 use http_body_util::{BodyExt, Full};
 use hyper::service::service_fn;
@@ -723,6 +724,265 @@ async fn admin_settings_and_fnmusic_proxy_contract_work_end_to_end() {
             "excludedExtensions": ["mflac"]
         }));
         assert!(rules_no_mflac.initial_quality("hires", &candidates[..1]).is_none());
+    }
+
+    // 5. 验证管理页「在线搜歌」分页 + 飞牛音乐本地优先深分页 + 飞牛网页版无参单次上限
+    {
+        struct MockPagedSearchBackend {
+            total_songs: u32,
+            calls: std::sync::Mutex<Vec<(String, String, u32, u32)>>,
+        }
+
+        impl OnlineSearchBackend for MockPagedSearchBackend {
+            fn search_page(
+                &self,
+                platform: String,
+                _separator: String,
+                keyword: String,
+                page: u32,
+                limit: u32,
+                _netease_cookie: String,
+            ) -> BoxFuture<'static, Result<RawPlatformSearchPage, String>> {
+                self.calls
+                    .lock()
+                    .unwrap()
+                    .push((platform.clone(), keyword.clone(), page, limit));
+                let total = self.total_songs;
+                let start = page.saturating_sub(1).saturating_mul(limit);
+                let end = start.saturating_add(limit).min(total);
+                let mut songs = Vec::new();
+                for idx in start..end {
+                    let seq = idx + 1;
+                    songs.push(json!({
+                        "id": 800000 + seq,
+                        "mid": format!("mock_{platform}_{seq}"),
+                        "mediaMid": format!("mock_{platform}_{seq}"),
+                        "title": format!("{keyword} #{seq}"),
+                        "artist": "测试歌手",
+                        "artists": [{ "id": "1", "name": "测试歌手" }],
+                        "album": "分页专辑",
+                        "duration": 215,
+                        "coverUrl": "",
+                        "qualities": [{
+                            "quality": "flac",
+                            "filename": format!("track_{seq}.flac"),
+                            "size": 32_000_000u64
+                        }]
+                    }));
+                }
+                let has_more = end < total;
+                Box::pin(async move {
+                    Ok(RawPlatformSearchPage {
+                        songs,
+                        has_more,
+                        total: Some(u64::from(total)),
+                    })
+                })
+            }
+        }
+
+        // 先恢复酷我默认音源并清空排除后缀
+        let (st_reset, reset_cfg) = send_http(
+            &admin_addr,
+            Method::POST,
+            "/app/hotmusic-fnos/api/settings",
+            Some(json!({
+                "saveDir": save_dir_str,
+                "enabledPlatforms": ["kuwo"],
+                "excludedExtensions": [],
+                "feiniuSearchDeepPage": true,
+                "feiniuSearchResultLimit": 60
+            })),
+            Some(("x-trim-isadmin", "true")),
+        )
+        .await;
+        assert_eq!(st_reset, StatusCode::OK);
+        assert_eq!(reset_cfg["settings"]["feiniuSearchDeepPage"], true);
+        assert_eq!(reset_cfg["settings"]["feiniuSearchResultLimit"], 60);
+
+        let mock_backend = Arc::new(MockPagedSearchBackend {
+            total_songs: 75,
+            calls: std::sync::Mutex::new(Vec::new()),
+        });
+        runtime.set_search_backend(mock_backend.clone());
+
+        // 5.1 管理端 /api/test/search 逐页拉取（pageSize=20，共 75 首 -> 20 + 20 + 20 + 15 = 4 页）
+        let mut admin_seen_guids = Vec::new();
+        for expected_page in 1..=4 {
+            let (st_s, s_json) = send_http(
+                &admin_addr,
+                Method::POST,
+                "/app/hotmusic-fnos/api/test/search",
+                Some(json!({
+                    "keyword": "甘心情愿",
+                    "platform": "kuwo",
+                    "page": expected_page,
+                    "pageSize": 20,
+                    "refresh": expected_page == 1
+                })),
+                Some(("x-trim-isadmin", "true")),
+            )
+            .await;
+            assert_eq!(st_s, StatusCode::OK);
+            assert_eq!(s_json["page"], expected_page);
+            assert_eq!(s_json["pageSize"], 20);
+            assert_eq!(s_json["totalHint"], 75);
+            let tracks = s_json["tracks"].as_array().unwrap();
+            if expected_page < 4 {
+                assert_eq!(tracks.len(), 20);
+                assert_eq!(s_json["hasMore"], true);
+            } else {
+                assert_eq!(tracks.len(), 15);
+                assert_eq!(s_json["hasMore"], false);
+                assert_eq!(s_json["loadedTotal"], 75);
+                assert_eq!(s_json["loadedPages"], 4);
+            }
+            for t in tracks {
+                let g = t["guid"].as_str().unwrap().to_string();
+                assert!(!admin_seen_guids.contains(&g), "管理页跨页不得出现重复曲目");
+                admin_seen_guids.push(g);
+            }
+        }
+        assert_eq!(admin_seen_guids.len(), 75);
+
+        // 5.2 飞牛音乐显式分页 /music/api/v1/search/track?q=分页曲&page=1..5&size=20
+        // 上游本地返回 1 首（越界页仍重复回声该 1 首）+ 在线 75 首 = 全局共 76 首，严格跨页零重复
+        let mut fn_seen_guids = Vec::new();
+        for p in 1..=5 {
+            let (st_fn, fn_json) = send_http(
+                &proxy_addr,
+                Method::GET,
+                &format!("/music/api/v1/search/track?q=%E5%88%86%E9%A1%B5%E6%9B%B2&page={p}&size=20"),
+                None,
+                None,
+            )
+            .await;
+            assert_eq!(st_fn, StatusCode::OK);
+            let list = fn_json["data"]["list"].as_array().unwrap();
+            let reported_total = fn_json["data"]["total"].as_u64().unwrap() as usize;
+            match p {
+                1 => {
+                    assert_eq!(list.len(), 20);
+                    assert_eq!(list[0]["guid"], "11112222333344445555666677778888");
+                    assert!(reported_total > 20, "第 1 页 total 必须大于 page*size 以触发飞牛翻页");
+                }
+                2 | 3 => {
+                    assert_eq!(list.len(), 20);
+                    assert!(reported_total > p * 20, "中间页 total 必须大于 page*size");
+                }
+                4 => {
+                    assert_eq!(list.len(), 16); // 1 本地 + 75 在线 = 76，第 4 页余 16 首
+                    assert_eq!(reported_total, 76);
+                }
+                _ => {
+                    assert!(list.is_empty());
+                    assert_eq!(reported_total, 76);
+                }
+            }
+            for item in list {
+                let g = item["guid"].as_str().unwrap().to_string();
+                assert!(!fn_seen_guids.contains(&g), "飞牛分页第 {p} 页出现重复 GUID: {g}");
+                fn_seen_guids.push(g);
+            }
+        }
+        assert_eq!(fn_seen_guids.len(), 76);
+
+        // 5.3 飞牛音乐网页版无参单曲搜索 /music/api/v1/search/track?q=网页单次（按 feiniuSearchResultLimit=45 一次聚合返回 45 首）
+        let (st_lim, _) = send_http(
+            &admin_addr,
+            Method::POST,
+            "/app/hotmusic-fnos/api/settings",
+            Some(json!({
+                "saveDir": save_dir_str,
+                "enabledPlatforms": ["kuwo"],
+                "feiniuSearchDeepPage": true,
+                "feiniuSearchResultLimit": 45
+            })),
+            Some(("x-trim-isadmin", "true")),
+        )
+        .await;
+        assert_eq!(st_lim, StatusCode::OK);
+
+        let (st_web, web_json) = send_http(
+            &proxy_addr,
+            Method::GET,
+            "/music/api/v1/search/track?q=%E7%BD%91%E9%A1%B5%E5%8D%95%E6%AC%A1",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st_web, StatusCode::OK);
+        assert_eq!(web_json["data"]["list"].as_array().unwrap().len(), 45);
+        assert_eq!(web_json["data"]["total"], 45);
+
+        // 飞牛网页版通过 `关键词 @2` 语法快捷获取第 2 页（余下 31 首：总 76 首 - 第 1 页 45 首 = 31 首，且与第 1 页零重复）
+        let (st_web_p2, web_p2_json) = send_http(
+            &proxy_addr,
+            Method::GET,
+            "/music/api/v1/search/track?q=%E7%BD%91%E9%A1%B5%E5%8D%95%E6%AC%A1%20%402",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(st_web_p2, StatusCode::OK);
+        let p1_guids: Vec<&str> = web_json["data"]["list"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|v| v["guid"].as_str())
+            .collect();
+        let p2_list = web_p2_json["data"]["list"].as_array().unwrap();
+        assert_eq!(p2_list.len(), 31);
+        assert_eq!(web_p2_json["data"]["total"], 31);
+        for item in p2_list {
+            let g = item["guid"].as_str().unwrap();
+            assert!(!p1_guids.contains(&g), "@2 快捷翻页不应与第 1 页重复");
+        }
+
+        // 5.4 关闭飞牛深分页 (feiniuSearchDeepPage=false) 时：显式分页只使用首轮 30 首在线池，不向音源发第 2 轮请求
+        let _ = send_http(
+            &admin_addr,
+            Method::POST,
+            "/app/hotmusic-fnos/api/settings",
+            Some(json!({
+                "saveDir": save_dir_str,
+                "enabledPlatforms": ["kuwo"],
+                "feiniuSearchDeepPage": false,
+                "feiniuSearchResultLimit": 45
+            })),
+            Some(("x-trim-isadmin", "true")),
+        )
+        .await;
+        mock_backend.calls.lock().unwrap().clear();
+
+        let (_, shallow_p1) = send_http(
+            &proxy_addr,
+            Method::GET,
+            "/music/api/v1/search/track?q=%E6%B5%85%E5%88%86%E9%A1%B5&page=1&size=20",
+            None,
+            None,
+        )
+        .await;
+        let (_, shallow_p2) = send_http(
+            &proxy_addr,
+            Method::GET,
+            "/music/api/v1/search/track?q=%E6%B5%85%E5%88%86%E9%A1%B5&page=2&size=20",
+            None,
+            None,
+        )
+        .await;
+        let (_, shallow_p3) = send_http(
+            &proxy_addr,
+            Method::GET,
+            "/music/api/v1/search/track?q=%E6%B5%85%E5%88%86%E9%A1%B5&page=3&size=20",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(shallow_p1["data"]["list"].as_array().unwrap().len(), 20);
+        assert_eq!(shallow_p2["data"]["list"].as_array().unwrap().len(), 11); // 1 本地 + 30 首轮在线 = 31，第 2 页剩 11 首
+        assert!(shallow_p3["data"]["list"].as_array().unwrap().is_empty());
+        assert_eq!(mock_backend.calls.lock().unwrap().len(), 1, "深分页关闭时只应请求上游第 1 轮");
     }
 
     let _ = std::fs::remove_dir_all(tmp_root);

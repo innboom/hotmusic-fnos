@@ -1,5 +1,5 @@
 appname               = hotmusic-fnos
-version               = 1.3.0
+version               = 1.4.2
 display_name          = HotMusic 无损音源扩展
 desc                  = 基于 HotDownloader 纯 Rust 核心的飞牛音乐无损扩展：默认酷我免登录音源，支持三家平台扫码认证、按需勾选搜索音源、认证平台每日推荐、无损母带解密落盘与飞牛下载记录同步清理。
 platform              = x86

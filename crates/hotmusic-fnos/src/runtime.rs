@@ -45,6 +45,136 @@ use crate::upstream::UpstreamClient;
 
 const STREAM_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024; // 512 MB 临时试听解密缓存上限
 const LYRIC_CACHE_MAX: usize = 512;
+const SEARCH_POOL_TTL: Duration = Duration::from_secs(600);
+const SEARCH_POOL_MAX_ENTRIES: usize = 64;
+const SEARCH_UPSTREAM_BATCH: u32 = 30;
+const SEARCH_MAX_DEEP_ROUNDS: u32 = 20;
+const SEARCH_MAX_ROUNDS_PER_REQUEST: u32 = 10;
+
+/// 单平台单页原始搜索返回结构（支持注入测试桩以离线验证多页深分页）。
+#[derive(Clone, Debug)]
+pub struct RawPlatformSearchPage {
+    pub songs: Vec<Value>,
+    pub has_more: bool,
+    pub total: Option<u64>,
+}
+
+pub trait OnlineSearchBackend: Send + Sync {
+    fn search_page(
+        &self,
+        platform: String,
+        separator: String,
+        keyword: String,
+        page: u32,
+        limit: u32,
+        netease_cookie: String,
+    ) -> BoxFuture<'static, Result<RawPlatformSearchPage, String>>;
+}
+
+pub struct PlatformOnlineSearchBackend;
+
+impl OnlineSearchBackend for PlatformOnlineSearchBackend {
+    fn search_page(
+        &self,
+        platform: String,
+        separator: String,
+        keyword: String,
+        page: u32,
+        limit: u32,
+        netease_cookie: String,
+    ) -> BoxFuture<'static, Result<RawPlatformSearchPage, String>> {
+        Box::pin(async move {
+            let raw = match platform.as_str() {
+                "kuwo" => platforms::kuwo::search::search_songs(&separator, keyword, page, limit).await?,
+                "qqmusic" => {
+                    platforms::qqmusic::search::search_songs(&separator, keyword, page, limit).await?
+                }
+                "netease" => {
+                    platforms::netease::search::search_songs(
+                        &separator,
+                        keyword,
+                        page,
+                        limit,
+                        &netease_cookie,
+                    )
+                    .await?
+                }
+                "kugou" => {
+                    platforms::kugou::search::search_songs(&separator, keyword, page, limit).await?
+                }
+                _ => return Err("不支持的平台".to_string()),
+            };
+            let parsed: Value = serde_json::from_str(&raw)
+                .map_err(|e| format!("解析搜索结果 JSON 失败: {e}"))?;
+            let songs = parsed["songs"]
+                .as_array()
+                .or_else(|| parsed.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let has_more = parsed
+                .get("has_more")
+                .and_then(Value::as_bool)
+                .unwrap_or_else(|| !songs.is_empty() && (songs.len() as u32) >= limit);
+            let total = parsed
+                .get("total")
+                .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+                .filter(|&n| n > 0);
+            Ok(RawPlatformSearchPage {
+                songs,
+                has_more,
+                total,
+            })
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum OnlineSearchError {
+    BadRequest(String),
+    Upstream(String),
+}
+
+impl OnlineSearchError {
+    pub fn message(&self) -> &str {
+        match self {
+            Self::BadRequest(s) | Self::Upstream(s) => s,
+        }
+    }
+}
+
+/// 在线搜索分页窗口结果（同时服务管理页「在线搜歌」分页与飞牛音乐 `/search/track` 深分页）。
+#[derive(Clone, Debug)]
+pub struct OnlineSearchWindow {
+    pub tracks: Vec<OnlineTrackEntry>,
+    pub loaded_total: usize,
+    pub has_more: bool,
+    pub upstream_total_hint: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct SearchPoolKey {
+    keyword: String,
+    platforms: Vec<String>,
+    excluded_extensions: Vec<String>,
+    artist_separator: String,
+}
+
+struct SourceCursor {
+    platform: String,
+    next_page: u32,
+    exhausted: bool,
+    upstream_total: Option<u64>,
+}
+
+struct OnlineSearchPool {
+    last_accessed: Instant,
+    batch_limit: u32,
+    items: Vec<OnlineTrackEntry>,
+    seen_guids: HashSet<String>,
+    raw_seen_guids: HashSet<String>,
+    cursors: Vec<SourceCursor>,
+    rounds_fetched: u32,
+}
 
 /// 监听下载任务状态：当歌曲落盘完成时自动标记 `TrackRegistry` 并延迟 3 秒合并触发飞牛曲库重扫。
 pub struct FnOsEvents {
@@ -250,6 +380,8 @@ pub struct AppRuntime {
     lyric_cache: RwLock<HashMap<String, (Instant, String)>>,
     cover_bytes_cache: RwLock<HashMap<String, (Instant, String, bytes::Bytes)>>,
     playback_url_cache: RwLock<HashMap<String, (Instant, PlaybackSource)>>,
+    search_backend: RwLock<Arc<dyn OnlineSearchBackend>>,
+    search_pools: Mutex<HashMap<SearchPoolKey, Arc<tokio::sync::Mutex<OnlineSearchPool>>>>,
     temp_decrypt_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     client_downloads: RwLock<HashMap<String, ClientDownloadJob>>,
     pub takeover_active: AtomicBool,
@@ -335,6 +467,8 @@ impl AppRuntime {
             lyric_cache: RwLock::new(HashMap::new()),
             cover_bytes_cache: RwLock::new(HashMap::new()),
             playback_url_cache: RwLock::new(HashMap::new()),
+            search_backend: RwLock::new(Arc::new(PlatformOnlineSearchBackend)),
+            search_pools: Mutex::new(HashMap::new()),
             temp_decrypt_locks: Mutex::new(HashMap::new()),
             client_downloads: RwLock::new(HashMap::new()),
             takeover_active: AtomicBool::new(false),
@@ -685,95 +819,314 @@ impl AppRuntime {
         Ok(bundle)
     }
 
-    /// 并发检索所有已启用平台的歌曲，汇总去重并写入 `TrackRegistry`。
-    pub async fn search_online_tracks(&self, keyword: &str, page: u32) -> Vec<OnlineTrackEntry> {
+    /// 替换底层在线搜索实现（供离线集成测试验证深分页与跨页稳定性），并清空现有搜索池缓存。
+    pub fn set_search_backend(&self, backend: Arc<dyn OnlineSearchBackend>) {
+        *self.search_backend.write().unwrap() = backend;
+        self.clear_search_pools();
+    }
+
+    pub fn clear_search_pools(&self) {
+        self.search_pools.lock().unwrap().clear();
+    }
+
+    /// 按全局偏移 `[offset .. offset + limit)` 增量拉取在线曲目池（跨页前缀稳定、零重复、自动补齐过滤空缺）。
+    pub async fn search_online_window(
+        &self,
+        keyword: &str,
+        specific_platform: Option<&str>,
+        offset: usize,
+        limit: usize,
+        allow_deep_page: bool,
+        force_refresh: bool,
+    ) -> Result<OnlineSearchWindow, OnlineSearchError> {
         let kw = keyword.trim();
-        if kw.is_empty() {
-            return Vec::new();
+        if kw.is_empty() || limit == 0 {
+            return Ok(OnlineSearchWindow {
+                tracks: Vec::new(),
+                loaded_total: 0,
+                has_more: false,
+                upstream_total_hint: None,
+            });
         }
+
+        let single_plat = specific_platform
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let platforms_to_query: Vec<String> = if let Some(p) = single_plat {
+            if !SUPPORTED_PLATFORMS.contains(&p) {
+                return Err(OnlineSearchError::BadRequest("不支持的音源平台".into()));
+            }
+            if p != "kuwo" && !self.is_platform_logged_in_fast(p) {
+                return Err(OnlineSearchError::BadRequest(
+                    "该音源尚未认证登录，请先在「音源认证」中完成登录".into(),
+                ));
+            }
+            vec![p.to_string()]
+        } else {
+            self.effective_search_platforms()
+        };
+
         let settings = self.env.get();
-        let sep = settings.artist_separator.clone();
-        let limit = settings.search_limit_per_platform;
+        let pool_key = SearchPoolKey {
+            keyword: kw.to_string(),
+            platforms: platforms_to_query.clone(),
+            excluded_extensions: settings.excluded_extensions.clone(),
+            artist_separator: settings.artist_separator.clone(),
+        };
+
+        let pool_arc = {
+            let mut map = self.search_pools.lock().unwrap();
+            map.retain(|_, p| {
+                p.try_lock()
+                    .map(|g| g.last_accessed.elapsed() < SEARCH_POOL_TTL)
+                    .unwrap_or(true)
+            });
+            if force_refresh {
+                map.remove(&pool_key);
+            }
+            if !map.contains_key(&pool_key) && map.len() >= SEARCH_POOL_MAX_ENTRIES {
+                let oldest_key = map
+                    .iter()
+                    .filter_map(|(k, v)| v.try_lock().ok().map(|g| (k.clone(), g.last_accessed)))
+                    .min_by_key(|(_, ts)| *ts)
+                    .map(|(k, _)| k)
+                    .or_else(|| map.keys().next().cloned());
+                if let Some(k) = oldest_key {
+                    map.remove(&k);
+                }
+            }
+            map.entry(pool_key.clone())
+                .or_insert_with(|| {
+                    let batch_limit = SEARCH_UPSTREAM_BATCH.max(settings.search_limit_per_platform).min(50);
+                    let cursors = platforms_to_query
+                        .iter()
+                        .map(|p| SourceCursor {
+                            platform: p.clone(),
+                            next_page: 1,
+                            exhausted: false,
+                            upstream_total: None,
+                        })
+                        .collect();
+                    Arc::new(tokio::sync::Mutex::new(OnlineSearchPool {
+                        last_accessed: Instant::now(),
+                        batch_limit,
+                        items: Vec::new(),
+                        seen_guids: HashSet::new(),
+                        raw_seen_guids: HashSet::new(),
+                        cursors,
+                        rounds_fetched: 0,
+                    }))
+                })
+                .clone()
+        };
+
+        let mut pool = pool_arc.lock().await;
+        pool.last_accessed = Instant::now();
+
+        // 预取到 `offset + limit + 1`，既能准确判定是否存在下一页，又不虚报空尾页
+        let target_len = offset.saturating_add(limit).saturating_add(1);
+        let backend = self.search_backend.read().unwrap().clone();
         let netease_cookie = self.netease_store.cookie().unwrap_or_default();
 
-        let active_platforms = self.effective_search_platforms();
-        let mut handles = Vec::new();
-        for plat_name in active_platforms {
-            let kw_owned = kw.to_string();
-            let sep_owned = sep.clone();
-            let cookie_owned = netease_cookie.clone();
-            handles.push(tokio::spawn(async move {
-                let fut = async {
-                    match plat_name.as_str() {
-                        "kuwo" => {
-                            platforms::kuwo::search::search_songs(&sep_owned, kw_owned, page, limit)
-                                .await
-                        }
-                        "qqmusic" => {
-                            platforms::qqmusic::search::search_songs(
-                                &sep_owned, kw_owned, page, limit,
-                            )
-                            .await
-                        }
-                        "netease" => {
-                            platforms::netease::search::search_songs(
-                                &sep_owned,
-                                kw_owned,
-                                page,
-                                limit,
-                                &cookie_owned,
-                            )
-                            .await
-                        }
-                        "kugou" => {
-                            platforms::kugou::search::search_songs(
-                                &sep_owned, kw_owned, page, limit,
-                            )
-                            .await
-                        }
-                        _ => Err("不支持的平台".to_string()),
-                    }
-                };
-                let res = tokio::time::timeout(Duration::from_secs(6), fut).await;
-                (plat_name, res)
-            }));
-        }
+        let mut rounds_this_call = 0u32;
+        let mut consecutive_empty_rounds = 0u32;
 
-        // 按平台交错合并（Round-Robin），保证前排同时展现各启用平台的最佳匹配
-        let mut per_platform: Vec<Vec<OnlineTrackEntry>> = Vec::new();
-        for h in handles {
-            if let Ok((plat_name, Ok(Ok(raw_json)))) = h.await {
-                if let Ok(parsed) = serde_json::from_str::<Value>(&raw_json) {
-                    let arr = parsed["songs"]
-                        .as_array()
-                        .or_else(|| parsed.as_array());
-                    if let Some(songs) = arr {
-                        let items: Vec<_> = songs
-                            .iter()
-                            .filter_map(|s| {
-                                entry_from_core_song(&plat_name, s)
-                                    .and_then(|e| settings.filter_track_entry(e))
-                            })
-                            .collect();
-                        if !items.is_empty() {
-                            per_platform.push(items);
+        while pool.items.len() < target_len {
+            if !allow_deep_page && pool.rounds_fetched >= 1 {
+                break;
+            }
+            if pool.rounds_fetched >= SEARCH_MAX_DEEP_ROUNDS {
+                for c in &mut pool.cursors {
+                    c.exhausted = true;
+                }
+                break;
+            }
+            if rounds_this_call >= SEARCH_MAX_ROUNDS_PER_REQUEST {
+                break;
+            }
+
+            let active: Vec<(usize, String, u32)> = pool
+                .cursors
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| !c.exhausted)
+                .map(|(idx, c)| (idx, c.platform.clone(), c.next_page))
+                .collect();
+            if active.is_empty() {
+                break;
+            }
+
+            let batch_limit = pool.batch_limit;
+            let mut handles = Vec::with_capacity(active.len());
+            for (cursor_idx, plat_name, page_no) in active {
+                let backend_c = backend.clone();
+                let sep_c = settings.artist_separator.clone();
+                let kw_c = kw.to_string();
+                let cookie_c = netease_cookie.clone();
+                handles.push(tokio::spawn(async move {
+                    let fut = backend_c.search_page(
+                        plat_name.clone(),
+                        sep_c,
+                        kw_c,
+                        page_no,
+                        batch_limit,
+                        cookie_c,
+                    );
+                    let res = tokio::time::timeout(Duration::from_secs(6), fut).await;
+                    (cursor_idx, plat_name, res)
+                }));
+            }
+
+            let mut round_results = Vec::with_capacity(handles.len());
+            for h in handles {
+                if let Ok(item) = h.await {
+                    round_results.push(item);
+                }
+            }
+            round_results.sort_by_key(|(idx, _, _)| *idx);
+
+            let is_initial_round = pool.rounds_fetched == 0;
+            let mut any_platform_ok = false;
+            let mut first_err: Option<String> = None;
+            let mut per_platform_filtered: Vec<Vec<OnlineTrackEntry>> = Vec::new();
+
+            for (cursor_idx, plat_name, timed_res) in round_results {
+                match timed_res {
+                    Ok(Ok(page_data)) => {
+                        any_platform_ok = true;
+                        let cursor = &mut pool.cursors[cursor_idx];
+                        cursor.next_page += 1;
+                        if let Some(tot) = page_data.total {
+                            cursor.upstream_total = Some(tot);
+                        }
+
+                        let raw_empty = page_data.songs.is_empty();
+                        let mut new_raw_count = 0usize;
+                        let mut filtered_list = Vec::new();
+
+                        for s in &page_data.songs {
+                            if let Some(raw_entry) = entry_from_core_song(&plat_name, s) {
+                                if pool.raw_seen_guids.insert(raw_entry.guid.clone()) {
+                                    new_raw_count += 1;
+                                }
+                                if let Some(valid) = settings.filter_track_entry(raw_entry) {
+                                    filtered_list.push(valid);
+                                }
+                            }
+                        }
+
+                        if raw_empty
+                            || !page_data.has_more
+                            || new_raw_count == 0
+                            || pool.cursors[cursor_idx].next_page > SEARCH_MAX_DEEP_ROUNDS
+                        {
+                            pool.cursors[cursor_idx].exhausted = true;
+                        }
+
+                        if !filtered_list.is_empty() {
+                            per_platform_filtered.push(filtered_list);
+                        }
+                    }
+                    Ok(Err(e)) => {
+                        if first_err.is_none() {
+                            first_err = Some(e);
+                        }
+                        pool.cursors[cursor_idx].exhausted = true;
+                    }
+                    Err(_) => {
+                        if first_err.is_none() {
+                            first_err = Some(format!("{} 搜索响应超时", platform_cn_name(&plat_name)));
+                        }
+                        pool.cursors[cursor_idx].exhausted = true;
+                    }
+                }
+            }
+
+            if is_initial_round && !any_platform_ok {
+                // 首轮全部失败时重置游标，避免临时网络抖动把空池锁死 10 分钟
+                for c in &mut pool.cursors {
+                    c.next_page = 1;
+                    c.exhausted = false;
+                }
+                if single_plat.is_some() {
+                    return Err(OnlineSearchError::Upstream(
+                        first_err.unwrap_or_else(|| "搜索音源暂不可用".into()),
+                    ));
+                }
+                break;
+            }
+
+            // 按平台优先级交错合并（Round-Robin），保证各启用平台同页均衡展现且跨页不重排已生成前缀
+            let mut round_new_items = Vec::new();
+            let max_len = per_platform_filtered.iter().map(Vec::len).max().unwrap_or(0);
+            for idx in 0..max_len {
+                for list in &per_platform_filtered {
+                    if let Some(item) = list.get(idx) {
+                        if pool.seen_guids.insert(item.guid.clone()) {
+                            round_new_items.push(item.clone());
                         }
                     }
                 }
             }
-        }
 
-        let mut interleaved = Vec::new();
-        let max_len = per_platform.iter().map(|v| v.len()).max().unwrap_or(0);
-        for idx in 0..max_len {
-            for list in &per_platform {
-                if let Some(item) = list.get(idx) {
-                    interleaved.push(item.clone());
+            pool.rounds_fetched += 1;
+            rounds_this_call += 1;
+
+            if round_new_items.is_empty() {
+                consecutive_empty_rounds += 1;
+                if consecutive_empty_rounds >= 3 {
+                    break;
                 }
+            } else {
+                consecutive_empty_rounds = 0;
+                let registered = self.registry.upsert_many(round_new_items);
+                pool.items.extend(registered);
             }
         }
 
-        self.registry.upsert_many(interleaved)
+        let loaded_total = pool.items.len();
+        let tracks: Vec<OnlineTrackEntry> = if offset >= loaded_total {
+            Vec::new()
+        } else {
+            let end = offset.saturating_add(limit).min(loaded_total);
+            pool.items[offset..end]
+                .iter()
+                .map(|item| self.registry.get(&item.guid).unwrap_or_else(|| item.clone()))
+                .collect()
+        };
+
+        let any_cursor_active = (allow_deep_page || pool.rounds_fetched == 0)
+            && pool.cursors.iter().any(|c| !c.exhausted);
+        let has_more = (offset.saturating_add(tracks.len()) < loaded_total)
+            || (!tracks.is_empty() && any_cursor_active);
+
+        let sum_total: u64 = pool.cursors.iter().filter_map(|c| c.upstream_total).sum();
+        let upstream_total_hint = if sum_total > 0 {
+            Some(sum_total.max(loaded_total as u64))
+        } else if !any_cursor_active && loaded_total > 0 {
+            Some(loaded_total as u64)
+        } else {
+            None
+        };
+
+        Ok(OnlineSearchWindow {
+            tracks,
+            loaded_total,
+            has_more,
+            upstream_total_hint,
+        })
+    }
+
+    /// 并发检索所有已启用平台的指定页歌曲，汇总去重并写入 `TrackRegistry`。
+    pub async fn search_online_tracks(&self, keyword: &str, page: u32) -> Vec<OnlineTrackEntry> {
+        let settings = self.env.get();
+        let active_count = self.effective_search_platforms().len().max(1);
+        let per_page = (settings.search_limit_per_platform as usize).saturating_mul(active_count);
+        let offset = (page.max(1) as usize - 1).saturating_mul(per_page);
+        self.search_online_window(keyword, None, offset, per_page.max(15), true, false)
+            .await
+            .map(|w| w.tracks)
+            .unwrap_or_default()
     }
 
     /// 将指定在线曲目加入正式下载队列（按用户设定的默认音质解密并写入 `save_dir`）。

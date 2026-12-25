@@ -162,6 +162,8 @@ if [ ! -f "\${SETTINGS_FILE}" ]; then
   "duplicateStrategy": "cancel",
   "maxConcurrent": 3,
   "searchLimitPerPlatform": 15,
+  "feiniuSearchDeepPage": true,
+  "feiniuSearchResultLimit": 60,
   "dailyRecommendEnabled": true,
   "dailyRecommendPlatform": "",
   "enableDownloadPlaylist": true,

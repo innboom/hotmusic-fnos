@@ -1009,6 +1009,237 @@
     transition: width 0.3s ease;
   }
 
+  /* Modern Minimalist Single-Row Pagination Footer */
+  .pager-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 18px;
+    background: #fcfcfd;
+    border-top: 1px solid var(--line);
+    flex-wrap: nowrap;
+    user-select: none;
+  }
+  .pager-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    min-width: 0;
+  }
+  .pager-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .pager-range strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .pager-dot {
+    color: #cbd5e1;
+  }
+  .pager-total {
+    color: var(--ink-3);
+  }
+  .pager-divider {
+    width: 1px;
+    height: 13px;
+    background: var(--line);
+    flex-shrink: 0;
+  }
+  .pager-size-select {
+    width: auto !important;
+    height: 28px;
+    padding: 0 25px 0 9px !important;
+    font-size: 12px !important;
+    font-weight: 500;
+    border-radius: 7px !important;
+    background-color: #ffffff !important;
+    background-position: right 8px center !important;
+    background-size: 12px 12px !important;
+    border: 1px solid var(--line) !important;
+    color: var(--ink-2) !important;
+    transition: border-color 0.14s ease, color 0.14s ease;
+  }
+  .pager-size-select:hover:not(:disabled) {
+    border-color: #cbd5e1 !important;
+    color: var(--ink) !important;
+  }
+  .pager-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .pager-track {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+  .page-arrow-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    background: #ffffff;
+    color: var(--ink-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    flex-shrink: 0;
+  }
+  .page-arrow-btn:hover:not(:disabled) {
+    background: var(--bg-subtle);
+    border-color: #cbd5e1;
+    color: var(--ink);
+  }
+  .page-arrow-btn:active:not(:disabled) {
+    transform: scale(0.95);
+  }
+  .page-arrow-btn:disabled {
+    opacity: 0.32;
+    background: transparent;
+    border-color: transparent;
+    cursor: not-allowed;
+  }
+  .page-num-btn {
+    min-width: 28px;
+    height: 28px;
+    padding: 0 7px;
+    border-radius: 7px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 12.5px;
+    font-weight: 550;
+    font-family: inherit;
+    font-variant-numeric: tabular-nums;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  }
+  .page-num-btn:hover:not(:disabled):not(.active) {
+    background: var(--bg-subtle);
+    color: var(--ink);
+  }
+  .page-num-btn.active {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: #ffffff;
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(17, 24, 39, 0.16);
+    cursor: default;
+  }
+  .page-num-btn:disabled:not(.active) {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .page-dots-btn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 7px;
+    border: none;
+    background: transparent;
+    color: var(--ink-3);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .page-dots-btn .dots-hover { display: none; }
+  .page-dots-btn:hover:not(:disabled) {
+    background: var(--bg-subtle);
+    color: var(--ink);
+  }
+  .page-dots-btn:hover:not(:disabled) .dots-rest { display: none; }
+  .page-dots-btn:hover:not(:disabled) .dots-hover { display: inline-flex; }
+  .page-dots-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  .pager-jump {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .pager-jump-capsule {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: #ffffff;
+    overflow: hidden;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  }
+  .pager-jump-capsule:hover {
+    border-color: #cbd5e1;
+  }
+  .pager-jump-capsule:focus-within {
+    border-color: var(--ink);
+    box-shadow: 0 0 0 2.5px rgba(17, 24, 39, 0.06);
+  }
+  .pager-jump-input {
+    width: 36px !important;
+    height: 100% !important;
+    padding: 0 4px !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    text-align: center;
+    font-size: 12.5px !important;
+    font-weight: 550;
+    color: var(--ink) !important;
+    font-variant-numeric: tabular-nums;
+  }
+  .pager-jump-input::placeholder {
+    color: #b4bcc9;
+    font-weight: 400;
+  }
+  .pager-jump-go {
+    width: 25px;
+    height: 100%;
+    padding: 0;
+    border: none;
+    border-left: 1px solid var(--line-soft);
+    background: var(--bg-rail);
+    color: var(--ink-2);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .pager-jump-go:hover:not(:disabled) {
+    background: var(--ink);
+    color: #ffffff;
+  }
+  .pager-jump-go:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+  }
+  tbody.is-loading-page {
+    opacity: 0.48;
+    pointer-events: none;
+    transition: opacity 0.14s ease;
+  }
+
   /* Glassy Modals */
   .modal-mask {
     position: fixed;
@@ -1141,6 +1372,17 @@
 
   .hidden { display: none !important; }
 
+  @media (max-width: 980px) {
+    .pager-bar { padding: 10px 14px; gap: 8px; }
+    .pager-left, .pager-right { gap: 7px; }
+    .pager-track { gap: 2px; }
+  }
+
+  @media (max-width: 860px) {
+    .pager-bar { flex-wrap: wrap; row-gap: 8px; }
+    .pager-right { margin-left: auto; }
+  }
+
   @media (max-width: 760px) {
     .app-shell { flex-direction: column; height: auto; min-height: 100vh; overflow: visible; }
     .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--line); padding: 12px 14px; }
@@ -1150,6 +1392,8 @@
     .main-area { height: auto; padding: 20px 16px 40px; }
     .daily-grid { grid-template-columns: 1fr; }
     .search-bar { flex-wrap: wrap; }
+    .pager-bar { flex-wrap: wrap; justify-content: center; gap: 10px; padding: 10px 12px; }
+    .pager-right { margin-left: 0; }
   }
 </style>
 </head>
@@ -1517,6 +1761,34 @@
           </div>
         </div>
       </div>
+
+      <div class="section-block">
+        <div class="section-label">飞牛音乐搜索与分页</div>
+        <div class="card">
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">启用飞牛音乐搜索深分页</div>
+              <div class="hint">当飞牛音乐客户端（如手机 App 或支持翻页的列表）请求下一页时，自动向音源增量拉取后续页结果并保持跨页无重复</div>
+            </div>
+            <label class="toggle"><input type="checkbox" id="feiniuSearchDeepPage" onchange="updateFeiniuSearchPaging()" /><span class="toggle-slider"></span></label>
+          </div>
+
+          <div class="setting-row">
+            <div>
+              <div class="setting-title">飞牛网页版单次搜索返回条数</div>
+              <div class="hint">飞牛音乐官方网页版「歌曲」搜索页本身无翻页组件也不支持滚动续载，可在此调大单次返回数量；也可在飞牛搜索框输入如 <code>甘心情愿 @2</code> 查看第 2 页</div>
+            </div>
+            <select id="feiniuSearchResultLimit" style="width:auto;min-width:152px;" onchange="updateFeiniuSearchPaging()">
+              <option value="30">每次 30 首</option>
+              <option value="60">每次 60 首（推荐）</option>
+              <option value="100">每次 100 首</option>
+              <option value="150">每次 150 首</option>
+              <option value="200">每次 200 首</option>
+              <option value="300">每次 300 首</option>
+            </select>
+          </div>
+        </div>
+      </div>
     </section>
 
     <!-- 4. 每日推荐 -->
@@ -1609,6 +1881,7 @@
             </tbody>
           </table>
         </div>
+        <div class="pager-bar hidden" id="taskPaginationBar"></div>
       </div>
     </section>
 
@@ -1617,17 +1890,17 @@
       <div class="panel-header">
         <div>
           <h1>在线搜歌</h1>
-          <p>按已配置的音源搜索无损曲目，支持一键存入飞牛曲库或直接下载到本机</p>
+          <p>按已配置的音源搜索无损曲目，支持多页浏览、一键存入飞牛曲库或直接下载到本机</p>
         </div>
       </div>
 
       <div class="search-bar">
-        <select id="searchPlatformFilter"></select>
-        <input type="text" id="testKeyword" placeholder="输入歌名、歌手或专辑回车搜索..." onkeydown="if(event.key==='Enter')runTestSearch()" />
-        <button class="btn btn-primary" id="btnTestSearch" onclick="runTestSearch()">搜索</button>
+        <select id="searchPlatformFilter" onchange="onSearchPlatformFilterChange()"></select>
+        <input type="text" id="testKeyword" placeholder="输入歌名、歌手或专辑回车搜索..." onkeydown="if(event.key==='Enter')runTestSearch(1, true)" />
+        <button class="btn btn-primary" id="btnTestSearch" onclick="runTestSearch(1, true)">搜索</button>
       </div>
 
-      <div class="card card-flush">
+      <div class="card card-flush" id="searchResultCard">
         <div style="overflow-x:auto;">
           <table>
             <thead>
@@ -1645,6 +1918,7 @@
             </tbody>
           </table>
         </div>
+        <div class="pager-bar hidden" id="searchPaginationBar"></div>
       </div>
     </section>
 
@@ -2032,6 +2306,19 @@ function renderSettings(s) {
   renderDowngradeOrderUI();
 
   document.getElementById("showSourcePrefix").checked = s.showSourcePrefix !== false;
+  const deepEl = document.getElementById("feiniuSearchDeepPage");
+  if (deepEl) deepEl.checked = s.feiniuSearchDeepPage !== false;
+  const limitEl = document.getElementById("feiniuSearchResultLimit");
+  if (limitEl) {
+    const limVal = String(s.feiniuSearchResultLimit || 60);
+    if (!Array.from(limitEl.options).some(o => o.value === limVal)) {
+      const customOpt = document.createElement("option");
+      customOpt.value = limVal;
+      customOpt.textContent = `每次 ${limVal} 首`;
+      limitEl.appendChild(customOpt);
+    }
+    limitEl.value = limVal;
+  }
   renderSourceConfigList(s);
   renderDailySection(s);
   renderSearchFilterOptions(s);
@@ -2522,6 +2809,18 @@ async function toggleSourcePrefix() {
   if (saved) showToast(val ? "已开启音源与音质前缀显示" : "已关闭音源与音质前缀显示");
 }
 
+async function updateFeiniuSearchPaging() {
+  const deep = document.getElementById("feiniuSearchDeepPage").checked;
+  const lim = parseInt(document.getElementById("feiniuSearchResultLimit").value || "60", 10);
+  const saved = await persistSettingsPatch({
+    feiniuSearchDeepPage: deep,
+    feiniuSearchResultLimit: lim
+  }, true);
+  if (saved) {
+    showToast(`已更新飞牛音乐搜索设置（网页单次 ${saved.feiniuSearchResultLimit} 首 · 深分页${saved.feiniuSearchDeepPage ? "开启" : "关闭"}）`);
+  }
+}
+
 function renderDailySection(s) {
   const anyThreeAuthed = authState.netease || authState.qqmusic || authState.kugou;
   const curPlat = (s.dailyRecommendPlatform && authState[s.dailyRecommendPlatform])
@@ -2730,6 +3029,12 @@ function collectBasePayload(overrides = {}) {
     duplicateStrategy: document.getElementById("duplicateStrategy").value,
     maxConcurrent: parseInt(document.getElementById("maxConcurrent").value || "3", 10),
     searchLimitPerPlatform: base.searchLimitPerPlatform || 15,
+    feiniuSearchDeepPage: document.getElementById("feiniuSearchDeepPage")
+      ? document.getElementById("feiniuSearchDeepPage").checked
+      : (base.feiniuSearchDeepPage !== false),
+    feiniuSearchResultLimit: document.getElementById("feiniuSearchResultLimit")
+      ? parseInt(document.getElementById("feiniuSearchResultLimit").value || "60", 10)
+      : (base.feiniuSearchResultLimit || 60),
     ...overrides
   };
 }
@@ -3265,12 +3570,214 @@ async function logoutPlatform(platform) {
 }
 
 // =============================================================================
-// 下载记录与同步清空
+// 下载记录与同步清空（含分页）
 // =============================================================================
+const TASK_PAGE_SIZE_OPTIONS = [15, 30, 50];
+let taskPage = 1;
+let taskPageSize = (() => {
+  const v = parseInt(localStorage.getItem("hotmusic_task_page_size") || "15", 10);
+  return TASK_PAGE_SIZE_OPTIONS.includes(v) ? v : 15;
+})();
+
 function formatSpeed(bps) {
   if (!bps) return "";
   if (bps > 1048576) return (bps / 1048576).toFixed(1) + " MB/s";
   return (bps / 1024).toFixed(0) + " KB/s";
+}
+
+function buildBoundedPageTokens(current, totalPages, hasMore) {
+  // 严格控制槽位数量（最多 4~5 个数字 + 省略号），杜绝页码增多时把分页栏挤换行
+  if (hasMore) {
+    if (current <= 3) {
+      return [1, 2, 3, 4, "nextDots"];
+    }
+    return [1, "prevDots", current - 1, current, current + 1, "nextDots"];
+  }
+  if (totalPages <= 5) {
+    return Array.from({ length: totalPages }, (_, i) => i + 1);
+  }
+  if (current <= 3) {
+    return [1, 2, 3, 4, "nextDots", totalPages];
+  }
+  if (current >= totalPages - 2) {
+    return [1, "prevDots", totalPages - 3, totalPages - 2, totalPages - 1, totalPages];
+  }
+  return [1, "prevDots", current - 1, current, current + 1, "nextDots", totalPages];
+}
+
+function createArrowBtn(dir, disabled, onClick) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "page-arrow-btn";
+  btn.disabled = disabled;
+  btn.title = dir === "prev" ? "上一页" : "下一页";
+  btn.innerHTML = dir === "prev"
+    ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>'
+    : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>';
+  btn.onclick = onClick;
+  return btn;
+}
+
+function createFastJumpDotsBtn(dir, disabled, onClick) {
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "page-dots-btn";
+  btn.disabled = disabled;
+  btn.title = dir === "prev" ? "向前快退 5 页" : "向后快进 5 页";
+  const hoverSvg = dir === "prev"
+    ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="11 17 6 12 11 7"/><polyline points="18 17 13 12 18 7"/></svg>'
+    : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"/><polyline points="6 17 11 12 6 7"/></svg>';
+  btn.innerHTML = `<span class="dots-rest"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg></span><span class="dots-hover">${hoverSvg}</span>`;
+  btn.onclick = onClick;
+  return btn;
+}
+
+function createJumpCapsule(currentPage, maxPage, disabled, onJump) {
+  const wrap = document.createElement("span");
+  wrap.className = "pager-jump";
+
+  const lbl = document.createElement("span");
+  lbl.textContent = "跳至";
+
+  const capsule = document.createElement("span");
+  capsule.className = "pager-jump-capsule";
+
+  const input = document.createElement("input");
+  input.type = "text";
+  input.inputMode = "numeric";
+  input.maxLength = 3;
+  input.className = "pager-jump-input";
+  input.placeholder = String(currentPage);
+  input.disabled = disabled;
+  input.oninput = () => {
+    input.value = input.value.replace(/\D+/g, "");
+  };
+
+  const trigger = () => {
+    if (disabled) return;
+    const val = parseInt(input.value, 10);
+    if (!val || val < 1) return;
+    const clamped = Math.min(maxPage, val);
+    onJump(clamped);
+  };
+  input.onkeydown = (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      trigger();
+    }
+  };
+
+  const goBtn = document.createElement("button");
+  goBtn.type = "button";
+  goBtn.className = "pager-jump-go";
+  goBtn.disabled = disabled;
+  goBtn.title = "跳转至此页";
+  goBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>';
+  goBtn.onclick = trigger;
+
+  capsule.append(input, goBtn);
+  wrap.append(lbl, capsule);
+  return wrap;
+}
+
+function renderTaskPaginationBar(totalTasks, totalPages, visibleCount) {
+  const bar = document.getElementById("taskPaginationBar");
+  if (!bar) return;
+  if (totalTasks <= 15 && totalPages <= 1) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML = "";
+
+  const left = document.createElement("div");
+  left.className = "pager-left";
+
+  const startIdx = (taskPage - 1) * taskPageSize + 1;
+  const endIdx = startIdx + Math.max(0, visibleCount - 1);
+  const meta = document.createElement("span");
+  meta.className = "pager-meta";
+  meta.innerHTML = `<span class="pager-range">第 <strong>${startIdx}–${endIdx}</strong> 条</span><span class="pager-dot">·</span><span class="pager-total">共 ${totalTasks.toLocaleString("zh-CN")} 条</span>`;
+
+  const divLeft = document.createElement("span");
+  divLeft.className = "pager-divider";
+
+  const sizeSel = document.createElement("select");
+  sizeSel.className = "pager-size-select";
+  TASK_PAGE_SIZE_OPTIONS.forEach(sz => {
+    const opt = document.createElement("option");
+    opt.value = String(sz);
+    opt.textContent = `${sz} 条/页`;
+    sizeSel.appendChild(opt);
+  });
+  sizeSel.value = String(taskPageSize);
+  sizeSel.onchange = () => {
+    taskPageSize = parseInt(sizeSel.value, 10) || 15;
+    localStorage.setItem("hotmusic_task_page_size", String(taskPageSize));
+    taskPage = 1;
+    loadTasks();
+  };
+  left.append(meta, divLeft, sizeSel);
+
+  const right = document.createElement("div");
+  right.className = "pager-right";
+
+  const track = document.createElement("div");
+  track.className = "pager-track";
+  track.appendChild(createArrowBtn("prev", taskPage <= 1, () => {
+    if (taskPage > 1) {
+      taskPage -= 1;
+      loadTasks();
+    }
+  }));
+
+  buildBoundedPageTokens(taskPage, totalPages, false).forEach(token => {
+    if (token === "prevDots") {
+      track.appendChild(createFastJumpDotsBtn("prev", false, () => {
+        taskPage = Math.max(1, taskPage - 5);
+        loadTasks();
+      }));
+    } else if (token === "nextDots") {
+      track.appendChild(createFastJumpDotsBtn("next", false, () => {
+        taskPage = Math.min(totalPages, taskPage + 5);
+        loadTasks();
+      }));
+    } else {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "page-num-btn" + (token === taskPage ? " active" : "");
+      b.textContent = String(token);
+      b.onclick = () => {
+        if (token !== taskPage) {
+          taskPage = token;
+          loadTasks();
+        }
+      };
+      track.appendChild(b);
+    }
+  });
+
+  track.appendChild(createArrowBtn("next", taskPage >= totalPages, () => {
+    if (taskPage < totalPages) {
+      taskPage += 1;
+      loadTasks();
+    }
+  }));
+  right.appendChild(track);
+
+  if (totalPages > 5) {
+    const divRight = document.createElement("span");
+    divRight.className = "pager-divider";
+    right.append(divRight, createJumpCapsule(taskPage, totalPages, false, (target) => {
+      if (target !== taskPage) {
+        taskPage = target;
+        loadTasks();
+      }
+    }));
+  }
+
+  bar.append(left, right);
 }
 
 async function loadTasks() {
@@ -3282,13 +3789,25 @@ async function loadTasks() {
 
     document.getElementById("navTaskCount").textContent = tasks.length;
     const tbody = document.getElementById("taskTableBody");
+    const taskBar = document.getElementById("taskPaginationBar");
     if (tasks.length === 0) {
+      if (taskBar) {
+        taskBar.classList.add("hidden");
+        taskBar.innerHTML = "";
+      }
       const extraMsg = feiniuDownloadRecords > 0
         ? `本地任务列表为空，飞牛「⬇ 下载无损到曲库」歌单仍有 ${feiniuDownloadRecords} 条记录，点击右上角「清空记录」可同步清除`
         : "暂无下载记录";
       tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--ink-3);padding:32px 0;">${extraMsg}</td></tr>`;
       return;
     }
+
+    const totalPages = Math.max(1, Math.ceil(tasks.length / taskPageSize));
+    if (taskPage > totalPages) taskPage = totalPages;
+    if (taskPage < 1) taskPage = 1;
+    const sliceStart = (taskPage - 1) * taskPageSize;
+    const visibleTasks = tasks.slice(sliceStart, sliceStart + taskPageSize);
+
     tbody.innerHTML = "";
     const statusMap = {
       waiting: "排队中",
@@ -3299,7 +3818,7 @@ async function loadTasks() {
       interrupted: "已中断",
       paused: "已暂停"
     };
-    tasks.forEach(t => {
+    visibleTasks.forEach(t => {
       const pct = t.status === "completed" ? 100 : (t.fileSize > 0 ? Math.min(99, Math.round(t.downloaded * 100 / t.fileSize)) : 0);
       const tr = document.createElement("tr");
 
@@ -3369,6 +3888,7 @@ async function loadTasks() {
       tr.append(td1, td2, td3, td4, td5);
       tbody.appendChild(tr);
     });
+    renderTaskPaginationBar(tasks.length, totalPages, visibleTasks.length);
   } catch (e) {}
 }
 
@@ -3388,32 +3908,267 @@ async function clearCompletedTasks() {
 }
 
 // =============================================================================
-// 在线搜歌
+// 在线搜歌（支持分页、每页条数调节与页码跳转）
 // =============================================================================
-async function runTestSearch() {
+const SEARCH_PAGE_SIZE_OPTIONS = [15, 20, 30, 50];
+const searchState = {
+  keyword: "",
+  platform: "",
+  page: 1,
+  pageSize: (() => {
+    const v = parseInt(localStorage.getItem("hotmusic_search_page_size") || "20", 10);
+    return SEARCH_PAGE_SIZE_OPTIONS.includes(v) ? v : 20;
+  })(),
+  loadedTotal: 0,
+  loadedPages: 0,
+  highestKnownPage: 1,
+  hasMore: false,
+  totalHint: null,
+  loading: false
+};
+
+function onSearchPlatformFilterChange() {
   const kw = document.getElementById("testKeyword").value.trim();
-  if (!kw) return;
-  const plat = document.getElementById("searchPlatformFilter").value;
+  if (kw) {
+    runTestSearch(1, true);
+  }
+}
+
+function renderSearchPaginationBar(currentRowCount) {
+  const bar = document.getElementById("searchPaginationBar");
+  if (!bar) return;
+  if (!searchState.keyword || (currentRowCount === 0 && searchState.page <= 1)) {
+    bar.classList.add("hidden");
+    bar.innerHTML = "";
+    return;
+  }
+  bar.classList.remove("hidden");
+  bar.innerHTML = "";
+
+  const left = document.createElement("div");
+  left.className = "pager-left";
+
+  const startIdx = (searchState.page - 1) * searchState.pageSize + 1;
+  const endIdx = startIdx + Math.max(0, currentRowCount - 1);
+  let totalLabel = "";
+  if (!searchState.hasMore && searchState.loadedTotal > 0) {
+    totalLabel = `共 ${searchState.loadedTotal.toLocaleString("zh-CN")} 首`;
+  } else if (searchState.totalHint && searchState.totalHint > searchState.loadedTotal) {
+    totalLabel = `约 ${Number(searchState.totalHint).toLocaleString("zh-CN")} 首`;
+  } else if (searchState.loadedTotal > 0) {
+    totalLabel = `已载入 ${searchState.loadedTotal.toLocaleString("zh-CN")}+ 首`;
+  }
+
+  const meta = document.createElement("span");
+  meta.className = "pager-meta";
+  const rangeSpan = document.createElement("span");
+  rangeSpan.className = "pager-range";
+  rangeSpan.innerHTML = currentRowCount > 0
+    ? `第 <strong>${startIdx}–${endIdx}</strong> 首`
+    : `第 <strong>${searchState.page}</strong> 页`;
+  meta.appendChild(rangeSpan);
+  if (totalLabel) {
+    const dot = document.createElement("span");
+    dot.className = "pager-dot";
+    dot.textContent = "·";
+    const tot = document.createElement("span");
+    tot.className = "pager-total";
+    tot.textContent = totalLabel;
+    meta.append(dot, tot);
+  }
+
+  const divLeft = document.createElement("span");
+  divLeft.className = "pager-divider";
+
+  const sizeSel = document.createElement("select");
+  sizeSel.className = "pager-size-select";
+  sizeSel.disabled = searchState.loading;
+  SEARCH_PAGE_SIZE_OPTIONS.forEach(sz => {
+    const opt = document.createElement("option");
+    opt.value = String(sz);
+    opt.textContent = `${sz} 条/页`;
+    sizeSel.appendChild(opt);
+  });
+  sizeSel.value = String(searchState.pageSize);
+  sizeSel.onchange = () => {
+    searchState.pageSize = parseInt(sizeSel.value, 10) || 20;
+    localStorage.setItem("hotmusic_search_page_size", String(searchState.pageSize));
+    searchState.highestKnownPage = 1;
+    runTestSearch(1, false);
+  };
+  left.append(meta, divLeft, sizeSel);
+
+  const right = document.createElement("div");
+  right.className = "pager-right";
+
+  const track = document.createElement("div");
+  track.className = "pager-track";
+
+  track.appendChild(createArrowBtn("prev", searchState.loading || searchState.page <= 1, () => {
+    if (!searchState.loading && searchState.page > 1) {
+      runTestSearch(searchState.page - 1, false);
+    }
+  }));
+
+  const exactTotalPages = Math.max(1, searchState.loadedPages || 1, searchState.page);
+  const tokens = buildBoundedPageTokens(searchState.page, exactTotalPages, searchState.hasMore);
+  tokens.forEach(token => {
+    if (token === "prevDots") {
+      track.appendChild(createFastJumpDotsBtn("prev", searchState.loading, () => {
+        if (!searchState.loading) {
+          runTestSearch(Math.max(1, searchState.page - 5), false);
+        }
+      }));
+    } else if (token === "nextDots") {
+      const jumpMax = searchState.hasMore ? 100 : exactTotalPages;
+      track.appendChild(createFastJumpDotsBtn("next", searchState.loading, () => {
+        if (!searchState.loading) {
+          runTestSearch(Math.min(jumpMax, searchState.page + 5), false);
+        }
+      }));
+    } else {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "page-num-btn" + (token === searchState.page ? " active" : "");
+      b.disabled = searchState.loading;
+      b.textContent = String(token);
+      b.onclick = () => {
+        if (!searchState.loading && token !== searchState.page) {
+          runTestSearch(token, false);
+        }
+      };
+      track.appendChild(b);
+    }
+  });
+
+  track.appendChild(createArrowBtn("next", searchState.loading || !searchState.hasMore, () => {
+    if (!searchState.loading && searchState.hasMore) {
+      runTestSearch(searchState.page + 1, false);
+    }
+  }));
+  right.appendChild(track);
+
+  const canJump = searchState.hasMore || exactTotalPages > 1;
+  if (canJump) {
+    const divRight = document.createElement("span");
+    divRight.className = "pager-divider";
+    const maxJump = searchState.hasMore ? 100 : exactTotalPages;
+    right.append(divRight, createJumpCapsule(searchState.page, maxJump, searchState.loading, (target) => {
+      if (!searchState.loading && target !== searchState.page) {
+        runTestSearch(target, false);
+      }
+    }));
+  }
+
+  bar.append(left, right);
+}
+
+async function runTestSearch(targetPage = 1, isFreshSubmit = true) {
+  const inputKw = document.getElementById("testKeyword").value.trim();
+  const inputPlat = document.getElementById("searchPlatformFilter").value;
+  const kw = isFreshSubmit ? inputKw : (searchState.keyword || inputKw);
+  const plat = isFreshSubmit ? inputPlat : searchState.platform;
+  if (!kw || searchState.loading) return;
+
+  const page = Math.max(1, Math.min(100, parseInt(targetPage, 10) || 1));
+  if (isFreshSubmit) {
+    searchState.keyword = kw;
+    searchState.platform = plat;
+    searchState.highestKnownPage = 1;
+  }
+
   const btn = document.getElementById("btnTestSearch");
+  const tbody = document.getElementById("searchTableBody");
+  const prevRowCount = (!isFreshSubmit && tbody.children.length > 0 && tbody.children[0].children.length > 1)
+    ? tbody.children.length
+    : 0;
+
+  searchState.loading = true;
   btn.disabled = true;
-  btn.textContent = "搜索中...";
+  if (isFreshSubmit) {
+    btn.textContent = "搜索中...";
+    tbody.classList.remove("is-loading-page");
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--ink-3);padding:36px 0;">正在搜索无损曲目...</td></tr>';
+  } else {
+    tbody.classList.add("is-loading-page");
+  }
+  renderSearchPaginationBar(prevRowCount);
+
   try {
-    const data = await api("/api/test/search", {
+    let data = await api("/api/test/search", {
       method: "POST",
-      body: JSON.stringify({ keyword: kw, platform: plat })
+      body: JSON.stringify({
+        keyword: kw,
+        platform: plat,
+        page,
+        pageSize: searchState.pageSize,
+        refresh: !!isFreshSubmit
+      })
     });
-    const tbody = document.getElementById("searchTableBody");
-    const tracks = data.tracks || [];
+    let tracks = data.tracks || [];
+
+    // 若用户输入较大跳转页码越过了过滤后的实际总页数，自动落到真实最后一页，避免空白页
+    if (tracks.length === 0 && page > 1 && (data.loadedPages || 0) > 0 && page > data.loadedPages) {
+      const lastValidPage = data.loadedPages;
+      data = await api("/api/test/search", {
+        method: "POST",
+        body: JSON.stringify({
+          keyword: kw,
+          platform: plat,
+          page: lastValidPage,
+          pageSize: searchState.pageSize,
+          refresh: false
+        })
+      });
+      tracks = data.tracks || [];
+      showToast(`已到达最后一页（第 ${lastValidPage} 页）`);
+    }
+
+    searchState.keyword = kw;
+    searchState.platform = plat;
+    searchState.page = data.page || page;
+    searchState.loadedTotal = typeof data.loadedTotal === "number" ? data.loadedTotal : tracks.length;
+    searchState.loadedPages = typeof data.loadedPages === "number"
+      ? data.loadedPages
+      : Math.ceil(searchState.loadedTotal / searchState.pageSize);
+    searchState.hasMore = !!data.hasMore;
+    searchState.totalHint = data.totalHint || null;
+
+    if (searchState.hasMore) {
+      searchState.highestKnownPage = Math.max(
+        searchState.highestKnownPage,
+        searchState.loadedPages + 1,
+        searchState.page + 1
+      );
+    } else {
+      searchState.highestKnownPage = Math.max(1, searchState.loadedPages, searchState.page);
+    }
+
     if (tracks.length === 0) {
       tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--ink-3);padding:36px 0;">未搜索到相关曲目</td></tr>';
+      renderSearchPaginationBar(0);
       return;
     }
+
     renderTrackRows(tbody, tracks, false);
+    renderSearchPaginationBar(tracks.length);
+
+    if (!isFreshSubmit) {
+      const mainArea = document.querySelector(".main-area");
+      if (mainArea) {
+        mainArea.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    }
   } catch (e) {
     showToast("搜索失败: " + e.message);
   } finally {
+    searchState.loading = false;
+    tbody.classList.remove("is-loading-page");
     btn.disabled = false;
     btn.textContent = "搜索";
+    if (searchState.keyword && tbody.children.length > 0 && tbody.children[0].children.length > 1) {
+      renderSearchPaginationBar(tbody.children.length);
+    }
   }
 }
 

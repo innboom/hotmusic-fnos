@@ -106,6 +106,10 @@ fn default_search_limit() -> u32 {
     15
 }
 
+fn default_feiniu_search_result_limit() -> u32 {
+    60
+}
+
 fn default_daily_recommend_platform() -> String {
     String::new()
 }
@@ -166,9 +170,15 @@ pub struct FnOsSettings {
     /// 最大并发下载任务数（1..=10）。
     #[serde(default = "default_max_concurrent")]
     pub max_concurrent: u32,
-    /// 单次搜索每个平台拉取的最大条数（5..=30）。
+    /// 单次搜索每个平台拉取的最大条数（5..=50）。
     #[serde(default = "default_search_limit")]
     pub search_limit_per_platform: u32,
+    /// 飞牛音乐显式分页请求（如手机 App 或分页列表）是否启用在线深分页增量取页。
+    #[serde(default = "default_true")]
+    pub feiniu_search_deep_page: bool,
+    /// 飞牛音乐官方网页版单曲无参搜索单次返回的最大合计条数（15..=200，默认 60）。
+    #[serde(default = "default_feiniu_search_result_limit")]
+    pub feiniu_search_result_limit: u32,
     /// 是否在飞牛音乐「歌单」中启用「每日推荐」歌单。
     #[serde(default = "default_true")]
     pub daily_recommend_enabled: bool,
@@ -206,6 +216,8 @@ impl Default for FnOsSettings {
             duplicate_strategy: default_duplicate_strategy(),
             max_concurrent: default_max_concurrent(),
             search_limit_per_platform: default_search_limit(),
+            feiniu_search_deep_page: true,
+            feiniu_search_result_limit: default_feiniu_search_result_limit(),
             daily_recommend_enabled: true,
             daily_recommend_platform: default_daily_recommend_platform(),
             enable_download_playlist: true,
@@ -289,7 +301,8 @@ impl FnOsSettings {
             self.duplicate_strategy = "cancel".to_string();
         }
         self.max_concurrent = self.max_concurrent.clamp(1, 10);
-        self.search_limit_per_platform = self.search_limit_per_platform.clamp(5, 30);
+        self.search_limit_per_platform = self.search_limit_per_platform.clamp(5, 50);
+        self.feiniu_search_result_limit = self.feiniu_search_result_limit.clamp(15, 300);
         if !DAILY_RECOMMEND_PLATFORMS.contains(&self.daily_recommend_platform.as_str()) {
             self.daily_recommend_platform = default_daily_recommend_platform();
         }

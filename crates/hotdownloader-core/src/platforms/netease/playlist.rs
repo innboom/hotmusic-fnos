@@ -80,7 +80,7 @@ pub async fn search_playlists(
     limit: u32,
     cookie: &str,
 ) -> Result<String, String> {
-    let (rows, has_more) = search::search_page(
+    let (rows, has_more, total) = search::search_page(
         &keyword,
         page,
         limit,
@@ -93,7 +93,8 @@ pub async fn search_playlists(
     let playlists: Vec<_> = rows.iter().map(playlist).collect();
     Ok(json!({
         "playlists": playlists,
-        "has_more": has_more
+        "has_more": has_more,
+        "total": total
     })
     .to_string())
 }

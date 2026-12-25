@@ -48,9 +48,11 @@ async fn search(
             _ => Some(parser::playlist(v)),
         })
         .collect();
+    let total = number(&v["data"]["total"]);
     Ok(json!({
         key: items,
-        "has_more": u64::from(page)*u64::from(limit)<number(&v["data"]["total"])
+        "has_more": u64::from(page)*u64::from(limit)<total,
+        "total": total
     })
     .to_string())
 }
