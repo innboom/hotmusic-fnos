@@ -15,15 +15,15 @@
    - **下载记录双向同步清理**：支持「下载完成后自动清空记录」及手动一键清空，均会**同步清空飞牛音乐「`⬇ 下载无损到曲库`」歌单中的记录**（不影响已落盘的音频文件）。
 4. **简洁白色左右分栏管理界面**
    - 左侧功能列表（下载设置、音源认证、音源配置、每日推荐、下载记录、在线搜歌），右侧主工作区；支持弹窗浏览选择飞牛 NAS 目录、在线搜歌实时显示各曲目最高音质与文件大小、支持直接下载到本机浏览器。
-5. **纯 Rust 静态单二进制**
-   - 无 Docker、无 Python、无 Node.js 运行时依赖，内存占用极低，离线一键安装。
+5. **纯 Rust 静态单二进制（x86_64 & ARM64 双架构）**
+   - 无 Docker、无 Python、无 Node.js 运行时依赖，同时提供 `x86` 与 `arm` 原生 `.fpk` 包，内存占用极低，离线一键安装。
 
 ---
 
 ## 在飞牛 fnOS 上安装
 
 1. 确保飞牛 **应用中心** 已安装并启动官方 **「飞牛音乐」**。
-2. 从 Releases 下载最新的 `hotmusic-fnos-x.y.z.fpk`，在飞牛 **应用中心 → 手动安装** 上传安装（升级直接覆盖安装即可，配置与登录凭据自动保留）。
+2. 从 Releases 按设备架构下载最新的 `hotmusic-fnos-x.y.z-x86.fpk`（Intel/AMD）或 `hotmusic-fnos-x.y.z-arm.fpk`（ARM64），在飞牛 **应用中心 → 手动安装** 上传安装（升级直接覆盖安装即可，配置与登录凭据自动保留）。
 3. 打开飞牛桌面 **「HotMusic 无损设置」**：
    - **下载设置**：弹窗选择飞牛音乐曲库目录、设置默认下载音质与下载后自动清空记录。
    - **音源认证**：酷我默认就绪；按需扫码或导入凭据登录网易云 / QQ 音乐 / 酷狗音乐。
@@ -40,14 +40,15 @@
 # 1. 运行单元测试与飞牛协议端到端集成测试
 cargo test -p hotmusic-fnos
 
-# 2. 交叉编译 Linux x86_64 静态二进制（使用 --remap-path-prefix 清除本机路径）
+# 2. 交叉编译 Linux x86_64 或 ARM64 (aarch64) 静态二进制
 RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$(pwd)=/src" \
   cargo build --release --target x86_64-unknown-linux-musl -p hotmusic-fnos
+# ARM64: cargo build --release --target aarch64-unknown-linux-musl -p hotmusic-fnos
 
-# 3. 拷贝二进制并生成 LF 脚本与 .fpk 安装包
-cp target/x86_64-unknown-linux-musl/release/hotmusic-fnos fpk/app/bin/hotmusic-fnos
+# 3. 生成 LF 脚本并按架构打包 .fpk（自动校验 ELF 架构头与 manifest platform）
 node scripts/prepare_fpk_assets.js
-node scripts/pack_fpk.js
+node scripts/pack_fpk.js --platform x86 --bin target/x86_64-unknown-linux-musl/release/hotmusic-fnos
+# ARM64: node scripts/pack_fpk.js --platform arm --bin target/aarch64-unknown-linux-musl/release/hotmusic-fnos
 ```
 
 ---

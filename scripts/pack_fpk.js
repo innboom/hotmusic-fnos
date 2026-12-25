@@ -8,10 +8,38 @@ const fpkDir = path.join(rootDir, 'fpk');
 const cargoTomlPath = path.join(rootDir, 'crates', 'hotmusic-fnos', 'Cargo.toml');
 const manifestPath = path.join(fpkDir, 'manifest');
 
-// Support `--bump` to auto-increment patch version across Cargo.toml and fpk/manifest
+// Support `--bump`, `--platform x86|arm`, `--bin <elf-path>`, and optional positional output path
 const cliArgs = process.argv.slice(2);
-const wantBump = cliArgs.includes('--bump');
-const positionalOut = cliArgs.find(a => !a.startsWith('--'));
+let wantBump = false;
+let rawPlatform = 'x86';
+let customBinPath = '';
+let positionalOut = '';
+
+for (let i = 0; i < cliArgs.length; i++) {
+  const a = cliArgs[i];
+  if (a === '--bump') {
+    wantBump = true;
+  } else if (a === '--platform' && cliArgs[i + 1]) {
+    rawPlatform = cliArgs[++i];
+  } else if (a.startsWith('--platform=')) {
+    rawPlatform = a.slice('--platform='.length);
+  } else if (a === '--bin' && cliArgs[i + 1]) {
+    customBinPath = cliArgs[++i];
+  } else if (a.startsWith('--bin=')) {
+    customBinPath = a.slice('--bin='.length);
+  } else if (!a.startsWith('--') && !positionalOut) {
+    positionalOut = a;
+  }
+}
+
+function normalizeFnosPlatform(p) {
+  const norm = String(p || '').trim().toLowerCase();
+  if (norm === 'x86' || norm === 'x86_64' || norm === 'amd64') return 'x86';
+  if (norm === 'arm' || norm === 'arm64' || norm === 'aarch64') return 'arm';
+  throw new Error(`Unsupported fnOS platform "${p}" (expected "x86" or "arm")`);
+}
+
+const targetPlatform = normalizeFnosPlatform(rawPlatform);
 
 if (wantBump) {
   const curManifest = fs.readFileSync(manifestPath, 'utf8');
@@ -86,12 +114,38 @@ function readLfBuffer(filePath) {
   return Buffer.from(text, 'utf8');
 }
 
+function verifyElfArchitecture(binBuf, expectedPlatform, binSourcePath) {
+  if (
+    binBuf.length < 20 ||
+    binBuf[0] !== 0x7f ||
+    binBuf[1] !== 0x45 ||
+    binBuf[2] !== 0x4c ||
+    binBuf[3] !== 0x46
+  ) {
+    throw new Error(`Binary at ${binSourcePath} is not a valid Linux ELF executable`);
+  }
+  const eMachine = binBuf.readUInt16LE(18);
+  // ELF e_machine: 62 (0x3e) = EM_X86_64, 183 (0xb7) = EM_AARCH64
+  if (expectedPlatform === 'x86' && eMachine !== 62) {
+    throw new Error(`ELF architecture mismatch for platform=x86: expected EM_X86_64 (62), got ${eMachine} (${binSourcePath})`);
+  }
+  if (expectedPlatform === 'arm' && eMachine !== 183) {
+    throw new Error(`ELF architecture mismatch for platform=arm: expected EM_AARCH64 (183), got ${eMachine} (${binSourcePath})`);
+  }
+}
+
+const resolvedBinPath = customBinPath
+  ? path.resolve(process.cwd(), customBinPath)
+  : path.join(fpkDir, 'app', 'bin', 'hotmusic-fnos');
+const binBuffer = fs.readFileSync(resolvedBinPath);
+verifyElfArchitecture(binBuffer, targetPlatform, resolvedBinPath);
+
 // 1. Build inner app.tgz
 const innerItems = [
   { name: 'LICENSE', mode: 0o644, data: fs.readFileSync(path.join(fpkDir, 'app', 'LICENSE')) },
   { name: 'NOTICE', mode: 0o644, data: fs.readFileSync(path.join(fpkDir, 'app', 'NOTICE')) },
   { name: 'bin', mode: 0o755, isDir: true },
-  { name: 'bin/hotmusic-fnos', mode: 0o755, data: fs.readFileSync(path.join(fpkDir, 'app', 'bin', 'hotmusic-fnos')) },
+  { name: 'bin/hotmusic-fnos', mode: 0o755, data: binBuffer },
   { name: 'ui', mode: 0o755, isDir: true },
   { name: 'ui/config', mode: 0o644, data: readLfBuffer(path.join(fpkDir, 'app', 'ui', 'config')) },
   { name: 'ui/images', mode: 0o755, isDir: true },
@@ -106,8 +160,13 @@ const innerTar = buildTar(innerItems);
 const appTgz = zlib.gzipSync(innerTar, { level: 9 });
 const appMd5 = crypto.createHash('md5').update(appTgz).digest('hex');
 
-// 2. Prepare manifest with updated checksum
+// 2. Prepare manifest with target platform and updated checksum
 let manifestText = fs.readFileSync(path.join(fpkDir, 'manifest'), 'utf8').replace(/\r\n/g, '\n').trimEnd();
+if (/^platform\s*=/m.test(manifestText)) {
+  manifestText = manifestText.replace(/^platform\s*=.*$/m, `platform              = ${targetPlatform}`);
+} else {
+  manifestText += `\nplatform              = ${targetPlatform}`;
+}
 if (/^checksum\s*=/m.test(manifestText)) {
   manifestText = manifestText.replace(/^checksum\s*=.*$/m, `checksum              = ${appMd5}`);
 } else {
@@ -117,7 +176,7 @@ manifestText += '\n';
 
 const versionMatch = manifestText.match(/^version\s*=\s*(\S+)/m);
 const version = versionMatch ? versionMatch[1] : '1.2.0';
-const outPath = positionalOut || path.resolve(rootDir, '..', `hotmusic-fnos-${version}.fpk`);
+const outPath = positionalOut || path.resolve(rootDir, '..', `hotmusic-fnos-${version}-${targetPlatform}.fpk`);
 
 // 3. Build outer .fpk
 const cmdFiles = [
@@ -158,5 +217,6 @@ fs.writeFileSync(outPath, fpkBuf);
 
 console.log(`Packaged ${outPath}`);
 console.log(`  version:  ${version}`);
+console.log(`  platform: ${targetPlatform}`);
 console.log(`  app.tgz:  ${appTgz.length} bytes (MD5: ${appMd5})`);
 console.log(`  fpk size: ${fpkBuf.length} bytes`);

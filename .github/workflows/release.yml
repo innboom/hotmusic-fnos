@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag (e.g. v1.2.2), leave empty to use manifest version'
+        description: 'Release tag (e.g. v1.4.3), leave empty to use manifest version'
         required: false
         default: ''
 
@@ -15,8 +15,22 @@ permissions:
   contents: write
 
 jobs:
-  release-fpk:
-    runs-on: ubuntu-latest
+  build-fpk:
+    name: Build FPK (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: x86
+            runner: ubuntu-24.04
+            rust_target: x86_64-unknown-linux-musl
+            cc_env: CC_x86_64_unknown_linux_musl
+          - platform: arm
+            runner: ubuntu-24.04-arm
+            rust_target: aarch64-unknown-linux-musl
+            cc_env: CC_aarch64_unknown_linux_musl
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -29,7 +43,7 @@ jobs:
       - name: Install Rust musl target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: x86_64-unknown-linux-musl
+          targets: ${{ matrix.rust_target }}
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -39,61 +53,88 @@ jobs:
       - name: Run unit and integration tests
         run: cargo test -p hotmusic-fnos
 
-      - name: Build static Linux x86_64 musl binary
-        env:
-          CC_x86_64_unknown_linux_musl: musl-gcc
-          RUSTFLAGS: "--remap-path-prefix=/home/runner/.cargo=/cargo --remap-path-prefix=/home/runner/.rustup=/rustup --remap-path-prefix=${{ github.workspace }}=/src"
+      - name: Build static Linux (${{ matrix.rust_target }}) binary
         run: |
-          cargo build --release --target x86_64-unknown-linux-musl -p hotmusic-fnos
-          mkdir -p fpk/app/bin
-          cp target/x86_64-unknown-linux-musl/release/hotmusic-fnos fpk/app/bin/hotmusic-fnos
-          chmod +x fpk/app/bin/hotmusic-fnos
+          export "${{ matrix.cc_env }}=musl-gcc"
+          export RUSTFLAGS="--remap-path-prefix=${HOME}/.cargo=/cargo --remap-path-prefix=${HOME}/.rustup=/rustup --remap-path-prefix=${GITHUB_WORKSPACE}=/src"
+          cargo build --release --target "${{ matrix.rust_target }}" -p hotmusic-fnos
 
-      - name: Package .fpk installer
-        id: pack
+      - name: Package ${{ matrix.platform }} .fpk installer
+        run: |
+          VERSION="$(grep -E '^version\s*=' fpk/manifest | head -n1 | awk -F= '{print $2}' | tr -d ' \r\n')"
+          mkdir -p dist
+          node scripts/prepare_fpk_assets.js
+          node scripts/pack_fpk.js \
+            --platform "${{ matrix.platform }}" \
+            --bin "target/${{ matrix.rust_target }}/release/hotmusic-fnos" \
+            "dist/hotmusic-fnos-${VERSION}-${{ matrix.platform }}.fpk"
+          ls -lh dist/
+
+      - name: Upload ${{ matrix.platform }} FPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fpk-${{ matrix.platform }}
+          path: dist/hotmusic-fnos-*-${{ matrix.platform }}.fpk
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-fpk
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download x86 & ARM FPK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS and publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION="$(grep -E '^version\s*=' fpk/manifest | head -n1 | awk -F= '{print $2}' | tr -d ' \r\n')"
           TAG="${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}"
           if [ -z "$TAG" ]; then
             TAG="v${VERSION}"
           fi
-          mkdir -p dist
-          node scripts/prepare_fpk_assets.js
-          node scripts/pack_fpk.js "dist/hotmusic-fnos-${VERSION}.fpk"
-          (cd dist && sha256sum "hotmusic-fnos-${VERSION}.fpk" > SHA256SUMS.txt)
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "fpk=dist/hotmusic-fnos-${VERSION}.fpk" >> "$GITHUB_OUTPUT"
-          ls -lh dist/
 
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          TAG="${{ steps.pack.outputs.tag }}"
-          VER="${{ steps.pack.outputs.version }}"
-          FPK="${{ steps.pack.outputs.fpk }}"
+          (cd dist && sha256sum hotmusic-fnos-*.fpk > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+          FPK_X86="dist/hotmusic-fnos-${VERSION}-x86.fpk"
+          FPK_ARM="dist/hotmusic-fnos-${VERSION}-arm.fpk"
+          [ -f "$FPK_X86" ] || { echo "Missing $FPK_X86" >&2; exit 1; }
+          [ -f "$FPK_ARM" ] || { echo "Missing $FPK_ARM" >&2; exit 1; }
+
           cat > release_notes.md <<EOF
-          ## HotMusic 飞牛音乐无损扩展 ${TAG}
+          ## HotMusic 飞牛音乐无损扩展 ${TAG}（x86_64 & ARM64 双架构）
+
+          ### 安装包架构选择
+          - **\`hotmusic-fnos-${VERSION}-x86.fpk\`**：适用于 **Intel / AMD x86_64** 架构飞牛 NAS（\`platform = x86\`）
+          - **\`hotmusic-fnos-${VERSION}-arm.fpk\`**：适用于 **ARM64 / aarch64** 架构飞牛 NAS（\`platform = arm\`）
 
           ### 核心特性与更新
-          - **在线搜歌与飞牛端深分页支持**：管理页「在线搜歌」与「下载记录」新增极简不换行单行分页器（无边框胶囊页码、`•••` 悬停快进 5 页、每页条数切换与一体化居中页码跳转）；飞牛音乐代理侧新增本地优先增量搜索池与在线深分页，支持在「音源配置」中调节飞牛网页版单次搜索聚合返回条数（30–300 首），并支持在飞牛网页版搜索框通过 \`关键词 @2\` 语法快捷翻页。
+          - **x86_64 & ARM64 双架构原生支持**：同时提供 \`x86\` 与 \`arm\` 静态单二进制 \`.fpk\` 离线安装包，构建阶段自动校验 ELF 架构头与飞牛 \`manifest\` 一致性。
+          - **在线搜歌与飞牛端深分页支持**：管理页「在线搜歌」与「下载记录」新增极简不换行单行分页器（无边框胶囊页码、\`•••\` 悬停快进 5 页、每页条数切换与一体化居中页码跳转）；飞牛音乐代理侧新增本地优先增量搜索池与在线深分页，支持在「音源配置」中调节飞牛网页版单次搜索聚合返回条数（30–300 首），并支持在飞牛网页版搜索框通过 \`关键词 @2\` 语法快捷翻页。
           - **自定义音质降级顺序**：支持在「下载设置」中拖拽或上下调整全部 19 档音质降级优先级、按需跳过指定档位（如全景声/环绕声或低码率），并提供立体声无损优先、仅无损等快捷预设及实时生效链路预览。
           - **自由排除指定音频后缀**：列出全部 10 种平台与落盘后缀（\`.flac\` / \`.mflac\` / \`.ape\` / \`.wav\` / \`.mp3\` / \`.ogg\` / \`.mgg\` / \`.m4a\` / \`.aac\` / \`.wma\`），下载降级自动跳过被排除格式，仅含被排除后缀的曲目在搜索与日推中自动过滤。
-          - **全新极简抗锯齿应用图标 & 极简安装向导**：重绘深曜石灰底 + 纯白五柱无损声波纹高清抗锯齿图标，精简应用中心安装向导步骤。
           - **下载设置与飞牛端记录同步清空**：支持弹窗选择飞牛曲库目录；下载完成后自动清空任务记录，并**同步清空飞牛音乐「⬇ 下载无损到曲库」歌单记录**。
           - **音源认证、音源配置与每日推荐**：默认酷我免登录就绪，网易云 / QQ 音乐 / 酷狗音乐支持扫码或凭据认证，选几个音源即搜索几个音源，支持认证平台专属每日推荐与曲目大小显示。
 
           ### 安装 / 升级方式
-          1. 下载下方 \`hotmusic-fnos-${VER}.fpk\` 安装包。
+          1. 根据你的飞牛设备 CPU 架构下载对应的 \`hotmusic-fnos-${VERSION}-x86.fpk\` 或 \`hotmusic-fnos-${VERSION}-arm.fpk\`。
           2. 在飞牛 NAS「应用中心 → 手动安装」中上传安装或直接覆盖升级（原有设置与登录凭据自动保留）。
           EOF
 
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$FPK" dist/SHA256SUMS.txt --clobber
+            gh release upload "$TAG" "$FPK_X86" "$FPK_ARM" dist/SHA256SUMS.txt --clobber
             gh release edit "$TAG" --title "HotMusic 飞牛音乐无损扩展 ${TAG}" --notes-file release_notes.md
           else
-            gh release create "$TAG" "$FPK" dist/SHA256SUMS.txt \
+            gh release create "$TAG" "$FPK_X86" "$FPK_ARM" dist/SHA256SUMS.txt \
               --target "${{ github.sha }}" \
               --title "HotMusic 飞牛音乐无损扩展 ${TAG}" \
               --notes-file release_notes.md
