@@ -3,10 +3,15 @@ set -uo pipefail
 SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${SELF_DIR}/_common"
 
-# 若存在上次卸载或升级保留的配置备份，优先恢复
+# 若存在上次卸载或升级保留的配置备份，优先恢复（跳过 fnos-paths.env）
 BACKUP_KEEP="/var/lib/hotmusic-fnos-keep"
 if [ -d "${BACKUP_KEEP}" ] && [ ! -f "${DATA_DIR}/fnos-settings.json" ]; then
-    cp -a "${BACKUP_KEEP}/." "${DATA_DIR}/" 2>/dev/null || true
+    for _bf in fnos-settings.json qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
+        if [ -f "${BACKUP_KEEP}/${_bf}" ]; then
+            cp -a "${BACKUP_KEEP}/${_bf}" "${DATA_DIR}/" 2>/dev/null || true
+        fi
+    done
+    unset _bf
 fi
 
 SETTINGS_FILE="${DATA_DIR}/fnos-settings.json"
@@ -17,49 +22,31 @@ WIZ_CLEAR="${wizard_clear_after_download:-true}"
 
 CLEAR_BOOL="true"
 case "${WIZ_CLEAR}" in
-    false|False|FALSE|0|no)
+    false|False|FALSE|0|no|NO|off|OFF)
         CLEAR_BOOL="false"
         ;;
 esac
 
-# 若首次安装无配置文件，生成初始 JSON（默认酷我音源，其余三家与每日推荐登录后启用）
-if [ ! -f "${SETTINGS_FILE}" ]; then
-    ESC_Q="$(printf '%s' "${WIZ_QUALITY}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-    ESC_D="$(printf '%s' "${WIZ_DIR}" | sed 's/\\/\\\\/g; s/"/\\"/g')"
-    cat > "${SETTINGS_FILE}" <<EOF
-{
-  "saveDir": "${ESC_D}",
-  "defaultQuality": "${ESC_Q}",
-  "autoDowngrade": true,
-  "enabledPlatforms": ["kuwo"],
-  "saveOnFavorite": true,
-  "saveOnPlay": false,
-  "showSourcePrefix": true,
-  "namingTemplate": "{song} - {artist}",
-  "artistSeparator": "、",
-  "writeMetadata": true,
-  "downloadLrc": false,
-  "duplicateStrategy": "cancel",
-  "maxConcurrent": 3,
-  "searchLimitPerPlatform": 15,
-  "feiniuSearchDeepPage": true,
-  "feiniuSearchResultLimit": 60,
-  "dailyRecommendEnabled": true,
-  "dailyRecommendPlatform": "",
-  "enableDownloadPlaylist": true,
-  "saveOnAddToPlaylist": false,
-  "clearAfterDownload": ${CLEAR_BOOL}
+json_escape() {
+    printf '%s' "$1" | tr -d '\r\n\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
-EOF
+
+# 若首次安装无配置文件，用 printf 安全输出初始 JSON（避免未加引号 heredoc 吞反斜杠或展开特殊字符）
+if [ ! -f "${SETTINGS_FILE}" ]; then
+    ESC_Q="$(json_escape "${WIZ_QUALITY}")"
+    ESC_D="$(json_escape "${WIZ_DIR}")"
+    printf '{\n  "saveDir": "%s",\n  "defaultQuality": "%s",\n  "autoDowngrade": true,\n  "enabledPlatforms": ["kuwo"],\n  "saveOnFavorite": true,\n  "saveOnPlay": false,\n  "showSourcePrefix": true,\n  "namingTemplate": "{song} - {artist}",\n  "artistSeparator": "、",\n  "writeMetadata": true,\n  "downloadLrc": false,\n  "duplicateStrategy": "cancel",\n  "maxConcurrent": 3,\n  "searchLimitPerPlatform": 15,\n  "feiniuSearchDeepPage": true,\n  "feiniuSearchResultLimit": 60,\n  "dailyRecommendEnabled": true,\n  "dailyRecommendPlatform": "",\n  "enableDownloadPlaylist": true,\n  "saveOnAddToPlaylist": false,\n  "clearAfterDownload": %s\n}\n' \
+        "${ESC_D}" "${ESC_Q}" "${CLEAR_BOOL}" > "${SETTINGS_FILE}"
 fi
 
 write_systemd_unit
 
+# 除非用户在向导中显式关闭立即启动，否则默认一律拉起服务（避免向导布尔类型差异导致漏启动）
 case "${WIZ_START}" in
-    true|True|TRUE|1|yes)
-        bash "${SELF_DIR}/main" start
+    false|False|FALSE|0|no|NO|off|OFF)
         ;;
     *)
+        bash "${SELF_DIR}/main" start
         ;;
 esac
 

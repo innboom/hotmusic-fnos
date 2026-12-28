@@ -521,7 +521,7 @@ pub async fn handle_admin_request(
                     "tracks": visible,
                 }))
             }
-            Err(e) => json_error(StatusCode::BAD_GATEWAY, &e),
+            Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
         });
     }
     if method == Method::POST && path == "/api/daily-recommend/save-all" {
@@ -542,7 +542,7 @@ pub async fn handle_admin_request(
                 }
                 json_ok(json!({ "ok": true, "enqueued": enqueued, "total": visible.len() }))
             }
-            Err(e) => json_error(StatusCode::BAD_GATEWAY, &e),
+            Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
         });
     }
 
@@ -609,7 +609,7 @@ pub async fn handle_admin_request(
                         json_error(StatusCode::BAD_REQUEST, &msg)
                     }
                     Err(OnlineSearchError::Upstream(msg)) => {
-                        json_error(StatusCode::BAD_GATEWAY, &msg)
+                        json_error(StatusCode::BAD_REQUEST, &msg)
                     }
                 }
             }

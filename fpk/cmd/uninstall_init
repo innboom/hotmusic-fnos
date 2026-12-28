@@ -9,7 +9,8 @@ systemctl disable "${UNIT}" >> "${LOG_FILE}" 2>&1 || true
 if [ -n "${BIN_PATH}" ]; then
     "${BIN_PATH}" restore --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket >> "${LOG_FILE}" 2>&1 || true
 fi
-rm -f "${UNIT_FILE}" "${GATEWAY_SOCK}" 2>/dev/null || true
+cleanup_gateway_socks
+rm -f "${UNIT_FILE}" 2>/dev/null || true
 systemctl daemon-reload 2>/dev/null || true
 
 # 备份用户设置与平台登录凭据至 /var/lib/hotmusic-fnos-keep（重装时自动继承，不删用户已下载歌曲）

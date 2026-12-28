@@ -1,12 +1,16 @@
 //! 飞牛音乐扩展配置管理：保存目录、默认保存音质、启用音源、落盘触发策略等。
 
+use std::collections::HashSet;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
+use std::time::{Duration, Instant};
 
 use hotdownloader_core::download::config::{CoverQuality, DownloadConfig, DownloadConfigProvider, LyricFormat};
 use hotdownloader_core::task::contract::{QualityItem, SongInput};
 use hotdownloader_core::task::rules::TaskRules;
 use hotdownloader_core::task::service::TaskEnvironment;
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -417,25 +421,84 @@ impl FnOsSettings {
     }
 }
 
-/// 自动探测飞牛 NAS 上常见的音乐库路径。
+static VOL_PATH_RE: Lazy<regex::Regex> =
+    Lazy::new(|| regex::Regex::new(r#"/vol[0-9]+/[^\x00-\x1f\x7f"'<>|*?]{1,200}"#).unwrap());
+static DETECTED_DIRS_CACHE: Lazy<Mutex<Option<(Instant, Vec<String>)>>> =
+    Lazy::new(|| Mutex::new(None));
+
+const DB_SNIFF_MAX_BYTES: u64 = 4 * 1024 * 1024;
+const DB_SNIFF_MAX_DIR_PROBES: usize = 64;
+const DETECTED_DIRS_CACHE_TTL: Duration = Duration::from_secs(60);
+
+fn strip_audio_file_to_parent(candidate: &str) -> &str {
+    let p = Path::new(candidate);
+    let is_audio = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "flac"
+                    | "mflac"
+                    | "mp3"
+                    | "wav"
+                    | "ape"
+                    | "ogg"
+                    | "mgg"
+                    | "m4a"
+                    | "aac"
+                    | "wma"
+                    | "dsf"
+                    | "dff"
+            )
+        });
+    if is_audio {
+        p.parent()
+            .and_then(|par| par.to_str())
+            .filter(|s| s.starts_with("/vol"))
+            .unwrap_or(candidate)
+    } else {
+        candidate
+    }
+}
+
+/// 自动探测飞牛 NAS 上常见的音乐库路径（带限流读取与 60s 内存缓存，防止大曲库阻塞冷启动或状态接口）。
 pub fn detect_fnos_music_dirs() -> Vec<String> {
+    if let Ok(guard) = DETECTED_DIRS_CACHE.lock() {
+        if let Some((ts, cached)) = guard.as_ref() {
+            if ts.elapsed() < DETECTED_DIRS_CACHE_TTL {
+                return cached.clone();
+            }
+        }
+    }
+
     let mut found = Vec::new();
 
-    // 1. 尝试从飞牛 trim.music SQLite 数据库中只读嗅探 `/vol...` 路径字符串（无需依赖 libsqlite）
+    // 1. 尝试从飞牛 trim.music SQLite 数据库头部只读嗅探 `/vol...` 路径字符串（上限 4 MiB，无需依赖 libsqlite）
     let db_candidates = [
         "/usr/local/apps/@appdata/trim.music/db/music.db",
         "/usr/trim/var/trim_music/music.db",
         "/var/apps/trim.music/var/music.db",
         "/var/lib/trim.music/music.db",
     ];
-    let vol_re = regex::Regex::new(r#"/vol[0-9]+/[^\x00-\x1f\x7f"'<>|*?]{1,200}"#).unwrap();
+    let mut probed = HashSet::new();
     for db_path in db_candidates {
-        if let Ok(bytes) = std::fs::read(db_path) {
-            let text = String::from_utf8_lossy(&bytes);
-            for mat in vol_re.find_iter(&text) {
-                let candidate = mat.as_str().trim_end_matches('/').to_string();
-                if Path::new(&candidate).is_dir() && !found.contains(&candidate) {
-                    found.push(candidate);
+        if let Ok(file) = std::fs::File::open(db_path) {
+            let mut bytes = Vec::new();
+            if file.take(DB_SNIFF_MAX_BYTES).read_to_end(&mut bytes).is_ok() && !bytes.is_empty() {
+                let text = String::from_utf8_lossy(&bytes);
+                for mat in VOL_PATH_RE.find_iter(&text) {
+                    if probed.len() >= DB_SNIFF_MAX_DIR_PROBES {
+                        break;
+                    }
+                    let raw_cand = mat.as_str().trim_end_matches('/');
+                    let dir_cand = strip_audio_file_to_parent(raw_cand).trim_end_matches('/');
+                    if dir_cand.len() <= "/vol1".len() || !probed.insert(dir_cand.to_string()) {
+                        continue;
+                    }
+                    if Path::new(dir_cand).is_dir() && !found.iter().any(|x| x == dir_cand) {
+                        found.push(dir_cand.to_string());
+                    }
                 }
             }
         }
@@ -477,6 +540,9 @@ pub fn detect_fnos_music_dirs() -> Vec<String> {
         }
     }
 
+    if let Ok(mut guard) = DETECTED_DIRS_CACHE.lock() {
+        *guard = Some((Instant::now(), found.clone()));
+    }
     found
 }
 
@@ -503,21 +569,61 @@ impl FnOsEnvironment {
     pub fn load(data_dir: &Path) -> Result<Self, String> {
         std::fs::create_dir_all(data_dir)
             .map_err(|e| format!("创建数据目录失败 ({}): {e}", data_dir.display()))?;
-        let fallback_download_dir = if Path::new("/vol1").is_dir() {
+        let settings_path = data_dir.join("fnos-settings.json");
+
+        // 优先加载现有配置文件；若配置异常损坏（如断电截断或手工编辑转义错误），自动备份并回退默认配置，防止服务无法启动导致桌面 502
+        let loaded_opt: Option<FnOsSettings> = match std::fs::read_to_string(&settings_path) {
+            Ok(raw) if raw.trim().is_empty() => {
+                log::warn!(
+                    "配置文件 {} 为空，将自动重建默认配置",
+                    settings_path.display()
+                );
+                None
+            }
+            Ok(raw) => match serde_json::from_str::<FnOsSettings>(&raw) {
+                Ok(parsed) => Some(parsed),
+                Err(e) => {
+                    let bak = data_dir.join("fnos-settings.json.bak");
+                    let _ = std::fs::remove_file(&bak);
+                    let _ = std::fs::rename(&settings_path, &bak);
+                    log::warn!(
+                        "解析配置文件失败 ({e})，已备份至 {} 并自动恢复默认配置",
+                        bak.display()
+                    );
+                    None
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => {
+                log::warn!(
+                    "读取配置文件 {} 失败 ({e})，回退内存默认配置",
+                    settings_path.display()
+                );
+                None
+            }
+        };
+
+        // 仅在尚未配置有效绝对保存目录时才探测飞牛默认曲库目录，避免常规重启做无谓磁盘扫描
+        let has_valid_save_dir = loaded_opt
+            .as_ref()
+            .is_some_and(|s| !s.save_dir.trim().is_empty() && Path::new(s.save_dir.trim()).is_absolute());
+
+        let fallback_download_dir = if has_valid_save_dir {
+            if Path::new("/vol1").is_dir() {
+                PathBuf::from("/vol1/1000/Music")
+            } else {
+                data_dir.join("downloads")
+            }
+        } else if Path::new("/vol1").is_dir() {
             PathBuf::from(detect_default_fnos_music_dir())
         } else {
             data_dir.join("downloads")
         };
-        let settings_path = data_dir.join("fnos-settings.json");
-        let mut settings = match std::fs::read_to_string(&settings_path) {
-            Ok(raw) => serde_json::from_str::<FnOsSettings>(&raw)
-                .map_err(|e| format!("解析配置文件失败: {e}"))?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => FnOsSettings {
-                save_dir: fallback_download_dir.to_string_lossy().to_string(),
-                ..FnOsSettings::default()
-            },
-            Err(e) => return Err(format!("读取配置文件失败: {e}")),
-        };
+
+        let mut settings = loaded_opt.unwrap_or_else(|| FnOsSettings {
+            save_dir: fallback_download_dir.to_string_lossy().to_string(),
+            ..FnOsSettings::default()
+        });
         settings.sanitize(&fallback_download_dir);
         let _ = std::fs::create_dir_all(&settings.save_dir);
 
@@ -526,7 +632,9 @@ impl FnOsEnvironment {
             settings_path,
             fallback_download_dir,
         };
-        env.persist(&env.get())?;
+        if let Err(e) = env.persist(&env.get()) {
+            log::warn!("启动时持久化归一化配置提示: {e}");
+        }
         Ok(env)
     }
 

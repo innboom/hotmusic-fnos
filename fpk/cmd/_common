@@ -5,21 +5,101 @@ APPNAME="hotmusic-fnos"
 UNIT="hotmusic-fnos.service"
 UNIT_FILE="/etc/systemd/system/${UNIT}"
 APP_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VAR_APP_ROOT="/var/apps/${APPNAME}"
+KEEP_DIR="/var/lib/hotmusic-fnos-keep"
+PATHS_ENV="${KEEP_DIR}/fnos-paths.env"
+
+# 持久化并回读飞牛应用中心注入的真实卷路径，确保脱离应用中心环境变量调用或重启后仍能精准定位
+if [ -f "${PATHS_ENV}" ]; then
+    . "${PATHS_ENV}" 2>/dev/null || true
+fi
+if [ -n "${TRIM_APPDEST:-}" ] || [ -n "${TRIM_PKGVAR:-}" ]; then
+    mkdir -p "${KEEP_DIR}" 2>/dev/null || true
+    {
+        [ -n "${TRIM_APPDEST:-}" ] && printf 'SAVED_TRIM_APPDEST=%q\n' "${TRIM_APPDEST}"
+        [ -n "${TRIM_PKGVAR:-}" ] && printf 'SAVED_TRIM_PKGVAR=%q\n' "${TRIM_PKGVAR}"
+    } > "${PATHS_ENV}.tmp" 2>/dev/null && mv -f "${PATHS_ENV}.tmp" "${PATHS_ENV}" 2>/dev/null || true
+fi
+
+# 解析应用真实 target 目录（即飞牛统一网关固定寻址 gatewaySocket 的目录：${TRIM_APPDEST} / /var/apps/<app>/target）
+TARGET_DIR=""
+for _td in "${TRIM_APPDEST:-}" "${SAVED_TRIM_APPDEST:-}" "${VAR_APP_ROOT}/target" "${APP_ROOT}/target"; do
+    if [ -n "${_td}" ] && [ -d "${_td}" ]; then
+        TARGET_DIR="$(cd "${_td}" 2>/dev/null && pwd -P)" && [ -n "${TARGET_DIR}" ] && break
+    fi
+done
+if [ -z "${TARGET_DIR}" ]; then
+    for _td in /vol*/@appcenter/${APPNAME}; do
+        if [ -d "${_td}" ]; then
+            TARGET_DIR="$(cd "${_td}" 2>/dev/null && pwd -P)" && [ -n "${TARGET_DIR}" ] && break
+        fi
+    done
+fi
+if [ -z "${TARGET_DIR}" ]; then
+    TARGET_DIR="${APP_ROOT}"
+fi
+unset _td
+
+# 确保统一网关工作进程可遍历进入 target 目录访问 Unix Socket
+chmod 755 "${TARGET_DIR}" 2>/dev/null || true
 
 BIN_PATH=""
-for _cand in "${TRIM_APPDEST:-}/bin/hotmusic-fnos" "${APP_ROOT}/target/bin/hotmusic-fnos" "${APP_ROOT}/app/bin/hotmusic-fnos" "${APP_ROOT}/bin/hotmusic-fnos"; do
+for _cand in \
+    "${TARGET_DIR}/bin/hotmusic-fnos" \
+    "${TRIM_APPDEST:-}/bin/hotmusic-fnos" \
+    "${VAR_APP_ROOT}/target/bin/hotmusic-fnos" \
+    "${APP_ROOT}/target/bin/hotmusic-fnos" \
+    "${APP_ROOT}/app/bin/hotmusic-fnos" \
+    "${APP_ROOT}/bin/hotmusic-fnos" \
+    /vol*/@appcenter/${APPNAME}/bin/hotmusic-fnos; do
     if [ -n "${_cand}" ] && [ -f "${_cand}" ]; then
         chmod +x "${_cand}" 2>/dev/null || true
-        BIN_PATH="$(cd "$(dirname "${_cand}")" && pwd)/hotmusic-fnos"
+        BIN_PATH="$(cd "$(dirname "${_cand}")" && pwd -P)/hotmusic-fnos"
         break
     fi
 done
 unset _cand
 
-DATA_DIR="${TRIM_PKGVAR:-${APP_ROOT}/var}"
+DATA_DIR=""
+for _dd in "${TRIM_PKGVAR:-}" "${SAVED_TRIM_PKGVAR:-}"; do
+    if [ -n "${_dd}" ]; then
+        DATA_DIR="${_dd}"
+        break
+    fi
+done
+if [ -z "${DATA_DIR}" ] && [ -d "${VAR_APP_ROOT}/var" ]; then
+    DATA_DIR="$(cd "${VAR_APP_ROOT}/var" 2>/dev/null && pwd -P)"
+fi
+if [ -z "${DATA_DIR}" ]; then
+    for _dd in /vol*/@appdata/${APPNAME}; do
+        if [ -d "${_dd}" ]; then
+            DATA_DIR="$(cd "${_dd}" 2>/dev/null && pwd -P)" && [ -n "${DATA_DIR}" ] && break
+        fi
+    done
+fi
+if [ -z "${DATA_DIR}" ]; then
+    DATA_DIR="${APP_ROOT}/var"
+fi
+unset _dd
+
 mkdir -p "${DATA_DIR}" 2>/dev/null || true
-GATEWAY_SOCK="${APP_ROOT}/hotmusic-fnos.sock"
+GATEWAY_SOCK="${TARGET_DIR}/hotmusic-fnos.sock"
+SECONDARY_GATEWAY_SOCK="${VAR_APP_ROOT}/hotmusic-fnos.sock"
 LOG_FILE="${DATA_DIR}/hotmusic-fnos.log"
+
+cleanup_gateway_socks() {
+    for _sk in \
+        "${GATEWAY_SOCK}" \
+        "${SECONDARY_GATEWAY_SOCK}" \
+        "${APP_ROOT}/hotmusic-fnos.sock" \
+        "${VAR_APP_ROOT}/target/hotmusic-fnos.sock" \
+        "${APP_ROOT}/target/hotmusic-fnos.sock"; do
+        if [ -n "${_sk}" ] && { [ -S "${_sk}" ] || [ -L "${_sk}" ] || [ -e "${_sk}" ]; }; then
+            rm -f "${_sk}" 2>/dev/null || true
+        fi
+    done
+    unset _sk
+}
 
 hotmusic_fail() {
     if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
@@ -34,14 +114,18 @@ write_systemd_unit() {
     cat > "${UNIT_FILE}" <<EOF
 [Unit]
 Description=HotMusic Lossless Extension for Feiniu Music
-After=network.target
+After=network.target local-fs.target
+RequiresMountsFor=${TARGET_DIR} ${DATA_DIR}
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 User=root
 WorkingDirectory=${DATA_DIR}
-ExecStart=${BIN_PATH} serve --data-dir ${DATA_DIR} --gateway-sock ${GATEWAY_SOCK} --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket
+ExecStart=${BIN_PATH} serve --data-dir ${DATA_DIR} --gateway-sock ${GATEWAY_SOCK} --gateway-sock ${SECONDARY_GATEWAY_SOCK} --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket
 ExecStopPost=-${BIN_PATH} restore --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket
+StandardOutput=append:${LOG_FILE}
+StandardError=append:${LOG_FILE}
 Restart=on-failure
 RestartSec=3
 

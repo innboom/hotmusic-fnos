@@ -6,17 +6,33 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 case "${1:-}" in
     start)
         write_systemd_unit
+        systemctl stop "${UNIT}" >> "${LOG_FILE}" 2>&1 || true
+        cleanup_gateway_socks
         systemctl enable "${UNIT}" >> "${LOG_FILE}" 2>&1 || true
-        if ! systemctl restart "${UNIT}" >> "${LOG_FILE}" 2>&1; then
+        if ! systemctl start "${UNIT}" >> "${LOG_FILE}" 2>&1; then
             hotmusic_fail "启动服务失败，请检查 ${LOG_FILE}"
         fi
-        # 兼容部分 fnOS 版本从 target 目录寻址 gatewaySocket
-        if [ -n "${TRIM_APPDEST:-}" ] && [ "${TRIM_APPDEST}" != "${APP_ROOT}" ]; then
-            ln -sf "${GATEWAY_SOCK}" "${TRIM_APPDEST}/hotmusic-fnos.sock" 2>/dev/null || true
+        # 等待真实网关 Unix Socket 就绪并确认进程存活，彻底避免 Type=simple 异步竞态导致刚装完打开报 502 Bad Gateway
+        _ready=0
+        for _i in $(seq 1 60); do
+            if [ -S "${GATEWAY_SOCK}" ] && [ ! -L "${GATEWAY_SOCK}" ] && systemctl is-active --quiet "${UNIT}"; then
+                _ready=1
+                break
+            fi
+            sleep 0.1 2>/dev/null || sleep 1
+        done
+        if [ "${_ready}" -ne 1 ]; then
+            {
+                echo "=== [hotmusic-fnos] gateway socket readiness check failed ($(date)) ==="
+                echo "uname -m: $(uname -m 2>/dev/null || echo unknown)"
+                echo "BIN_PATH: ${BIN_PATH}"
+                echo "GATEWAY_SOCK: ${GATEWAY_SOCK}"
+                journalctl -u "${UNIT}" -n 25 --no-pager 2>/dev/null || true
+            } >> "${LOG_FILE}" 2>&1 || true
+            hotmusic_fail "服务启动异常或网关 Socket 未就绪（设备架构: $(uname -m 2>/dev/null || echo unknown)），请检查安装包架构是否匹配或查看日志 ${LOG_FILE}"
         fi
-        if [ -d "${APP_ROOT}/target" ] && [ "$(readlink -f "${APP_ROOT}/target" 2>/dev/null)" != "$(readlink -f "${APP_ROOT}" 2>/dev/null)" ]; then
-            ln -sf "${GATEWAY_SOCK}" "${APP_ROOT}/target/hotmusic-fnos.sock" 2>/dev/null || true
-        fi
+        chmod 666 "${GATEWAY_SOCK}" 2>/dev/null || true
+        [ -S "${SECONDARY_GATEWAY_SOCK}" ] && chmod 666 "${SECONDARY_GATEWAY_SOCK}" 2>/dev/null || true
         exit 0
         ;;
     stop)
@@ -25,8 +41,12 @@ case "${1:-}" in
         if [ -n "${BIN_PATH}" ]; then
             "${BIN_PATH}" restore --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket >> "${LOG_FILE}" 2>&1 || true
         fi
-        rm -f "${GATEWAY_SOCK}" 2>/dev/null || true
+        cleanup_gateway_socks
         exit 0
+        ;;
+    restart)
+        "$0" stop || true
+        exec "$0" start
         ;;
     status)
         if systemctl is-active --quiet "${UNIT}"; then

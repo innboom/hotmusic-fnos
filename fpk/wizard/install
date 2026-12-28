@@ -16,7 +16,7 @@
                 "type": "switch",
                 "field": "wizard_start_now",
                 "label": "安装完成后立即启动并接管飞牛音乐",
-                "initValue": "true"
+                "initValue": true
             }
         ]
     }

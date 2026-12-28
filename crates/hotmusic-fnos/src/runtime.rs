@@ -399,8 +399,18 @@ impl AppRuntime {
         let registry = Arc::new(TrackRegistry::load(&data_dir));
         let playlists = Arc::new(PlaylistAndRecommendStore::load(&data_dir));
         let events = FnOsEvents::new(registry.clone(), upstream.clone());
-        let repo = Arc::new(JsonTaskRepository::new(data_dir.join("tasks.json")));
-        let tasks = Arc::new(TaskState::load(repo, events.clone())?);
+        let tasks_path = data_dir.join("tasks.json");
+        let repo = Arc::new(JsonTaskRepository::new(tasks_path.clone()));
+        let tasks = match TaskState::load(repo.clone(), events.clone()) {
+            Ok(ts) => Arc::new(ts),
+            Err(e) => {
+                log::warn!("任务记录文件异常 ({e})，已自动备份至 tasks.json.bak 并重置队列");
+                let bak = data_dir.join("tasks.json.bak");
+                let _ = std::fs::remove_file(&bak);
+                let _ = std::fs::rename(&tasks_path, &bak);
+                Arc::new(TaskState::load(repo, events.clone())?)
+            }
+        };
 
         let qq_cred_path = data_dir.join("qq-credentials.json");
         let qq_store = Arc::new(FileLoginStore::new(qq_cred_path.clone()));

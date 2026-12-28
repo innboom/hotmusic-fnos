@@ -2103,8 +2103,19 @@ function showToast(msg) {
   window._toastT = setTimeout(() => { el.style.display = "none"; }, 3000);
 }
 
+function resolveAppUrl(path) {
+  const rel = String(path || "").replace(/^\.?\//, "");
+  let base = window.location.pathname || "/";
+  if (base.endsWith("/index.html")) {
+    base = base.slice(0, -"index.html".length);
+  } else if (!base.endsWith("/")) {
+    base += "/";
+  }
+  return base + rel;
+}
+
 async function api(path, opts = {}) {
-  const clean = path.startsWith("/") ? "." + path : path;
+  const clean = resolveAppUrl(path);
   const res = await fetch(clean, {
     headers: { "Content-Type": "application/json" },
     ...opts
@@ -3366,7 +3377,7 @@ async function downloadTrackToBrowser(item, btn) {
       const st = await api("/api/tracks/" + encodeURIComponent(item.guid) + "/status").catch(() => null);
       if (st?.ready) {
         btn.textContent = "已下载";
-        triggerBrowserFileDownload("./api/tracks/" + encodeURIComponent(item.guid) + "/file");
+        triggerBrowserFileDownload(resolveAppUrl("api/tracks/" + encodeURIComponent(item.guid) + "/file"));
         setTimeout(() => { btn.disabled = false; btn.textContent = origText; }, 2200);
         return;
       }
@@ -3382,8 +3393,8 @@ async function downloadTrackToBrowser(item, btn) {
       if (task?.status === "completed" || trackSt?.ready) {
         btn.textContent = "已下载";
         const url = trackSt?.ready
-          ? ("./api/tracks/" + encodeURIComponent(item.guid) + "/file")
-          : ("./api/tasks/" + encodeURIComponent(taskId) + "/file");
+          ? resolveAppUrl("api/tracks/" + encodeURIComponent(item.guid) + "/file")
+          : resolveAppUrl("api/tasks/" + encodeURIComponent(taskId) + "/file");
         triggerBrowserFileDownload(url);
         setTimeout(() => { btn.disabled = false; btn.textContent = origText; }, 2200);
         return;
@@ -3867,7 +3878,7 @@ async function loadTasks() {
         const dlBtn = document.createElement("a");
         dlBtn.className = "btn btn-sm btn-soft";
         dlBtn.style.marginRight = "6px";
-        dlBtn.href = "./api/tasks/" + encodeURIComponent(t.id) + "/file";
+        dlBtn.href = resolveAppUrl("api/tasks/" + encodeURIComponent(t.id) + "/file");
         dlBtn.textContent = "下载本机";
         td5.appendChild(dlBtn);
       }

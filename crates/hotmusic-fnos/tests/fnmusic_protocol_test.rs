@@ -987,3 +987,90 @@ async fn admin_settings_and_fnmusic_proxy_contract_work_end_to_end() {
 
     let _ = std::fs::remove_dir_all(tmp_root);
 }
+
+#[tokio::test]
+async fn runtime_recovers_from_corrupted_json_and_serves_gateway_root_without_502() {
+    let tmp_root =
+        std::env::temp_dir().join(format!("hotmusic_fnos_recover_{:x}", rand::random::<u64>()));
+    let data_dir = tmp_root.join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    // 写入损坏的 fnos-settings.json（含非法反斜杠转义）与截断的 tasks.json，模拟历史异常配置
+    std::fs::write(
+        data_dir.join("fnos-settings.json"),
+        r#"{ "saveDir": "C:\Broken\Escape", "enabledPlatforms": ["kuwo" }"#,
+    )
+    .unwrap();
+    std::fs::write(data_dir.join("tasks.json"), b"{corrupted-tasks").unwrap();
+
+    let upstream = Arc::new(UpstreamClient::new(None));
+    let runtime = AppRuntime::start(data_dir.clone(), upstream)
+        .expect("损坏配置文件应自动备份并恢复默认启动，绝不崩溃退出");
+
+    assert!(
+        data_dir.join("fnos-settings.json.bak").is_file(),
+        "损坏的 fnos-settings.json 应被自动备份为 .bak"
+    );
+    assert!(
+        data_dir.join("tasks.json.bak").is_file(),
+        "损坏的 tasks.json 应被自动备份为 .bak"
+    );
+
+    let admin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin_addr = admin_listener.local_addr().unwrap().to_string();
+    let rt_a = runtime.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = admin_listener.accept().await else {
+                break;
+            };
+            let rt_c = rt_a.clone();
+            tokio::spawn(async move {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(
+                        TokioIo::new(s),
+                        service_fn(move |r| handle_admin_request(r, rt_c.clone())),
+                    )
+                    .await;
+            });
+        }
+    });
+
+    // 验证不带尾斜杠 `/app/hotmusic-fnos` 与带尾斜杠 `/app/hotmusic-fnos/` 均能正常返回管理页 200 OK
+    for uri in ["/app/hotmusic-fnos", "/app/hotmusic-fnos/"] {
+        let stream = TcpStream::connect(&admin_addr).await.unwrap();
+        let (mut sender, conn) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+            .await
+            .unwrap();
+        tokio::spawn(async move {
+            let _ = conn.await;
+        });
+        let req = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .header("host", "localhost")
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let resp = sender.send_request(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let html = String::from_utf8_lossy(
+            &resp.into_body().collect().await.unwrap().to_bytes(),
+        )
+        .to_string();
+        assert!(html.contains("function resolveAppUrl("));
+    }
+
+    // 未配置每日推荐时应返回 400 Bad Request JSON，不返回 502 Bad Gateway 防止被外层网关拦截成错误页
+    let (st_daily, daily_err) = send_http(
+        &admin_addr,
+        Method::GET,
+        "/app/hotmusic-fnos/api/daily-recommend",
+        None,
+        Some(("x-trim-isadmin", "true")),
+    )
+    .await;
+    assert_eq!(st_daily, StatusCode::BAD_REQUEST);
+    assert_eq!(daily_err["code"], -1);
+
+    let _ = std::fs::remove_dir_all(tmp_root);
+}

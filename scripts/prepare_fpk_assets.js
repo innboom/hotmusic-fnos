@@ -24,22 +24,102 @@ set -uo pipefail
 APPNAME="hotmusic-fnos"
 UNIT="hotmusic-fnos.service"
 UNIT_FILE="/etc/systemd/system/\${UNIT}"
-APP_ROOT="$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+APP_ROOT="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
+VAR_APP_ROOT="/var/apps/\${APPNAME}"
+KEEP_DIR="/var/lib/hotmusic-fnos-keep"
+PATHS_ENV="\${KEEP_DIR}/fnos-paths.env"
+
+# 持久化并回读飞牛应用中心注入的真实卷路径，确保脱离应用中心环境变量调用或重启后仍能精准定位
+if [ -f "\${PATHS_ENV}" ]; then
+    . "\${PATHS_ENV}" 2>/dev/null || true
+fi
+if [ -n "\${TRIM_APPDEST:-}" ] || [ -n "\${TRIM_PKGVAR:-}" ]; then
+    mkdir -p "\${KEEP_DIR}" 2>/dev/null || true
+    {
+        [ -n "\${TRIM_APPDEST:-}" ] && printf 'SAVED_TRIM_APPDEST=%q\\n' "\${TRIM_APPDEST}"
+        [ -n "\${TRIM_PKGVAR:-}" ] && printf 'SAVED_TRIM_PKGVAR=%q\\n' "\${TRIM_PKGVAR}"
+    } > "\${PATHS_ENV}.tmp" 2>/dev/null && mv -f "\${PATHS_ENV}.tmp" "\${PATHS_ENV}" 2>/dev/null || true
+fi
+
+# 解析应用真实 target 目录（即飞牛统一网关固定寻址 gatewaySocket 的目录：\${TRIM_APPDEST} / /var/apps/<app>/target）
+TARGET_DIR=""
+for _td in "\${TRIM_APPDEST:-}" "\${SAVED_TRIM_APPDEST:-}" "\${VAR_APP_ROOT}/target" "\${APP_ROOT}/target"; do
+    if [ -n "\${_td}" ] && [ -d "\${_td}" ]; then
+        TARGET_DIR="\$(cd "\${_td}" 2>/dev/null && pwd -P)" && [ -n "\${TARGET_DIR}" ] && break
+    fi
+done
+if [ -z "\${TARGET_DIR}" ]; then
+    for _td in /vol*/@appcenter/\${APPNAME}; do
+        if [ -d "\${_td}" ]; then
+            TARGET_DIR="\$(cd "\${_td}" 2>/dev/null && pwd -P)" && [ -n "\${TARGET_DIR}" ] && break
+        fi
+    done
+fi
+if [ -z "\${TARGET_DIR}" ]; then
+    TARGET_DIR="\${APP_ROOT}"
+fi
+unset _td
+
+# 确保统一网关工作进程可遍历进入 target 目录访问 Unix Socket
+chmod 755 "\${TARGET_DIR}" 2>/dev/null || true
 
 BIN_PATH=""
-for _cand in "\${TRIM_APPDEST:-}/bin/hotmusic-fnos" "\${APP_ROOT}/target/bin/hotmusic-fnos" "\${APP_ROOT}/app/bin/hotmusic-fnos" "\${APP_ROOT}/bin/hotmusic-fnos"; do
+for _cand in \\
+    "\${TARGET_DIR}/bin/hotmusic-fnos" \\
+    "\${TRIM_APPDEST:-}/bin/hotmusic-fnos" \\
+    "\${VAR_APP_ROOT}/target/bin/hotmusic-fnos" \\
+    "\${APP_ROOT}/target/bin/hotmusic-fnos" \\
+    "\${APP_ROOT}/app/bin/hotmusic-fnos" \\
+    "\${APP_ROOT}/bin/hotmusic-fnos" \\
+    /vol*/@appcenter/\${APPNAME}/bin/hotmusic-fnos; do
     if [ -n "\${_cand}" ] && [ -f "\${_cand}" ]; then
         chmod +x "\${_cand}" 2>/dev/null || true
-        BIN_PATH="\$(cd "\$(dirname "\${_cand}")" && pwd)/hotmusic-fnos"
+        BIN_PATH="\$(cd "\$(dirname "\${_cand}")" && pwd -P)/hotmusic-fnos"
         break
     fi
 done
 unset _cand
 
-DATA_DIR="\${TRIM_PKGVAR:-\${APP_ROOT}/var}"
+DATA_DIR=""
+for _dd in "\${TRIM_PKGVAR:-}" "\${SAVED_TRIM_PKGVAR:-}"; do
+    if [ -n "\${_dd}" ]; then
+        DATA_DIR="\${_dd}"
+        break
+    fi
+done
+if [ -z "\${DATA_DIR}" ] && [ -d "\${VAR_APP_ROOT}/var" ]; then
+    DATA_DIR="\$(cd "\${VAR_APP_ROOT}/var" 2>/dev/null && pwd -P)"
+fi
+if [ -z "\${DATA_DIR}" ]; then
+    for _dd in /vol*/@appdata/\${APPNAME}; do
+        if [ -d "\${_dd}" ]; then
+            DATA_DIR="\$(cd "\${_dd}" 2>/dev/null && pwd -P)" && [ -n "\${DATA_DIR}" ] && break
+        fi
+    done
+fi
+if [ -z "\${DATA_DIR}" ]; then
+    DATA_DIR="\${APP_ROOT}/var"
+fi
+unset _dd
+
 mkdir -p "\${DATA_DIR}" 2>/dev/null || true
-GATEWAY_SOCK="\${APP_ROOT}/hotmusic-fnos.sock"
+GATEWAY_SOCK="\${TARGET_DIR}/hotmusic-fnos.sock"
+SECONDARY_GATEWAY_SOCK="\${VAR_APP_ROOT}/hotmusic-fnos.sock"
 LOG_FILE="\${DATA_DIR}/hotmusic-fnos.log"
+
+cleanup_gateway_socks() {
+    for _sk in \\
+        "\${GATEWAY_SOCK}" \\
+        "\${SECONDARY_GATEWAY_SOCK}" \\
+        "\${APP_ROOT}/hotmusic-fnos.sock" \\
+        "\${VAR_APP_ROOT}/target/hotmusic-fnos.sock" \\
+        "\${APP_ROOT}/target/hotmusic-fnos.sock"; do
+        if [ -n "\${_sk}" ] && { [ -S "\${_sk}" ] || [ -L "\${_sk}" ] || [ -e "\${_sk}" ]; }; then
+            rm -f "\${_sk}" 2>/dev/null || true
+        fi
+    done
+    unset _sk
+}
 
 hotmusic_fail() {
     if [ -n "\${TRIM_TEMP_LOGFILE:-}" ]; then
@@ -54,14 +134,18 @@ write_systemd_unit() {
     cat > "\${UNIT_FILE}" <<EOF
 [Unit]
 Description=HotMusic Lossless Extension for Feiniu Music
-After=network.target
+After=network.target local-fs.target
+RequiresMountsFor=\${TARGET_DIR} \${DATA_DIR}
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 User=root
 WorkingDirectory=\${DATA_DIR}
-ExecStart=\${BIN_PATH} serve --data-dir \${DATA_DIR} --gateway-sock \${GATEWAY_SOCK} --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket
+ExecStart=\${BIN_PATH} serve --data-dir \${DATA_DIR} --gateway-sock \${GATEWAY_SOCK} --gateway-sock \${SECONDARY_GATEWAY_SOCK} --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket
 ExecStopPost=-\${BIN_PATH} restore --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket
+StandardOutput=append:\${LOG_FILE}
+StandardError=append:\${LOG_FILE}
 Restart=on-failure
 RestartSec=3
 
@@ -80,17 +164,33 @@ SELF_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 case "\${1:-}" in
     start)
         write_systemd_unit
+        systemctl stop "\${UNIT}" >> "\${LOG_FILE}" 2>&1 || true
+        cleanup_gateway_socks
         systemctl enable "\${UNIT}" >> "\${LOG_FILE}" 2>&1 || true
-        if ! systemctl restart "\${UNIT}" >> "\${LOG_FILE}" 2>&1; then
+        if ! systemctl start "\${UNIT}" >> "\${LOG_FILE}" 2>&1; then
             hotmusic_fail "启动服务失败，请检查 \${LOG_FILE}"
         fi
-        # 兼容部分 fnOS 版本从 target 目录寻址 gatewaySocket
-        if [ -n "\${TRIM_APPDEST:-}" ] && [ "\${TRIM_APPDEST}" != "\${APP_ROOT}" ]; then
-            ln -sf "\${GATEWAY_SOCK}" "\${TRIM_APPDEST}/hotmusic-fnos.sock" 2>/dev/null || true
+        # 等待真实网关 Unix Socket 就绪并确认进程存活，彻底避免 Type=simple 异步竞态导致刚装完打开报 502 Bad Gateway
+        _ready=0
+        for _i in \$(seq 1 60); do
+            if [ -S "\${GATEWAY_SOCK}" ] && [ ! -L "\${GATEWAY_SOCK}" ] && systemctl is-active --quiet "\${UNIT}"; then
+                _ready=1
+                break
+            fi
+            sleep 0.1 2>/dev/null || sleep 1
+        done
+        if [ "\${_ready}" -ne 1 ]; then
+            {
+                echo "=== [hotmusic-fnos] gateway socket readiness check failed (\$(date)) ==="
+                echo "uname -m: \$(uname -m 2>/dev/null || echo unknown)"
+                echo "BIN_PATH: \${BIN_PATH}"
+                echo "GATEWAY_SOCK: \${GATEWAY_SOCK}"
+                journalctl -u "\${UNIT}" -n 25 --no-pager 2>/dev/null || true
+            } >> "\${LOG_FILE}" 2>&1 || true
+            hotmusic_fail "服务启动异常或网关 Socket 未就绪（设备架构: \$(uname -m 2>/dev/null || echo unknown)），请检查安装包架构是否匹配或查看日志 \${LOG_FILE}"
         fi
-        if [ -d "\${APP_ROOT}/target" ] && [ "\$(readlink -f "\${APP_ROOT}/target" 2>/dev/null)" != "\$(readlink -f "\${APP_ROOT}" 2>/dev/null)" ]; then
-            ln -sf "\${GATEWAY_SOCK}" "\${APP_ROOT}/target/hotmusic-fnos.sock" 2>/dev/null || true
-        fi
+        chmod 666 "\${GATEWAY_SOCK}" 2>/dev/null || true
+        [ -S "\${SECONDARY_GATEWAY_SOCK}" ] && chmod 666 "\${SECONDARY_GATEWAY_SOCK}" 2>/dev/null || true
         exit 0
         ;;
     stop)
@@ -99,8 +199,12 @@ case "\${1:-}" in
         if [ -n "\${BIN_PATH}" ]; then
             "\${BIN_PATH}" restore --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket >> "\${LOG_FILE}" 2>&1 || true
         fi
-        rm -f "\${GATEWAY_SOCK}" 2>/dev/null || true
+        cleanup_gateway_socks
         exit 0
+        ;;
+    restart)
+        "\$0" stop || true
+        exec "\$0" start
         ;;
     status)
         if systemctl is-active --quiet "\${UNIT}"; then
@@ -123,10 +227,15 @@ set -uo pipefail
 SELF_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 . "\${SELF_DIR}/_common"
 
-# 若存在上次卸载或升级保留的配置备份，优先恢复
+# 若存在上次卸载或升级保留的配置备份，优先恢复（跳过 fnos-paths.env）
 BACKUP_KEEP="/var/lib/hotmusic-fnos-keep"
 if [ -d "\${BACKUP_KEEP}" ] && [ ! -f "\${DATA_DIR}/fnos-settings.json" ]; then
-    cp -a "\${BACKUP_KEEP}/." "\${DATA_DIR}/" 2>/dev/null || true
+    for _bf in fnos-settings.json qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
+        if [ -f "\${BACKUP_KEEP}/\${_bf}" ]; then
+            cp -a "\${BACKUP_KEEP}/\${_bf}" "\${DATA_DIR}/" 2>/dev/null || true
+        fi
+    done
+    unset _bf
 fi
 
 SETTINGS_FILE="\${DATA_DIR}/fnos-settings.json"
@@ -137,49 +246,31 @@ WIZ_CLEAR="\${wizard_clear_after_download:-true}"
 
 CLEAR_BOOL="true"
 case "\${WIZ_CLEAR}" in
-    false|False|FALSE|0|no)
+    false|False|FALSE|0|no|NO|off|OFF)
         CLEAR_BOOL="false"
         ;;
 esac
 
-# 若首次安装无配置文件，生成初始 JSON（默认酷我音源，其余三家与每日推荐登录后启用）
-if [ ! -f "\${SETTINGS_FILE}" ]; then
-    ESC_Q="\$(printf '%s' "\${WIZ_QUALITY}" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')"
-    ESC_D="\$(printf '%s' "\${WIZ_DIR}" | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g')"
-    cat > "\${SETTINGS_FILE}" <<EOF
-{
-  "saveDir": "\${ESC_D}",
-  "defaultQuality": "\${ESC_Q}",
-  "autoDowngrade": true,
-  "enabledPlatforms": ["kuwo"],
-  "saveOnFavorite": true,
-  "saveOnPlay": false,
-  "showSourcePrefix": true,
-  "namingTemplate": "{song} - {artist}",
-  "artistSeparator": "、",
-  "writeMetadata": true,
-  "downloadLrc": false,
-  "duplicateStrategy": "cancel",
-  "maxConcurrent": 3,
-  "searchLimitPerPlatform": 15,
-  "feiniuSearchDeepPage": true,
-  "feiniuSearchResultLimit": 60,
-  "dailyRecommendEnabled": true,
-  "dailyRecommendPlatform": "",
-  "enableDownloadPlaylist": true,
-  "saveOnAddToPlaylist": false,
-  "clearAfterDownload": \${CLEAR_BOOL}
+json_escape() {
+    printf '%s' "\$1" | tr -d '\\r\\n\\000-\\037' | sed 's/\\\\/\\\\\\\\/g; s/"/\\\\"/g'
 }
-EOF
+
+# 若首次安装无配置文件，用 printf 安全输出初始 JSON（避免未加引号 heredoc 吞反斜杠或展开特殊字符）
+if [ ! -f "\${SETTINGS_FILE}" ]; then
+    ESC_Q="\$(json_escape "\${WIZ_QUALITY}")"
+    ESC_D="\$(json_escape "\${WIZ_DIR}")"
+    printf '{\\n  "saveDir": "%s",\\n  "defaultQuality": "%s",\\n  "autoDowngrade": true,\\n  "enabledPlatforms": ["kuwo"],\\n  "saveOnFavorite": true,\\n  "saveOnPlay": false,\\n  "showSourcePrefix": true,\\n  "namingTemplate": "{song} - {artist}",\\n  "artistSeparator": "、",\\n  "writeMetadata": true,\\n  "downloadLrc": false,\\n  "duplicateStrategy": "cancel",\\n  "maxConcurrent": 3,\\n  "searchLimitPerPlatform": 15,\\n  "feiniuSearchDeepPage": true,\\n  "feiniuSearchResultLimit": 60,\\n  "dailyRecommendEnabled": true,\\n  "dailyRecommendPlatform": "",\\n  "enableDownloadPlaylist": true,\\n  "saveOnAddToPlaylist": false,\\n  "clearAfterDownload": %s\\n}\\n' \\
+        "\${ESC_D}" "\${ESC_Q}" "\${CLEAR_BOOL}" > "\${SETTINGS_FILE}"
 fi
 
 write_systemd_unit
 
+# 除非用户在向导中显式关闭立即启动，否则默认一律拉起服务（避免向导布尔类型差异导致漏启动）
 case "\${WIZ_START}" in
-    true|True|TRUE|1|yes)
-        bash "\${SELF_DIR}/main" start
+    false|False|FALSE|0|no|NO|off|OFF)
         ;;
     *)
+        bash "\${SELF_DIR}/main" start
         ;;
 esac
 
@@ -197,7 +288,8 @@ systemctl disable "\${UNIT}" >> "\${LOG_FILE}" 2>&1 || true
 if [ -n "\${BIN_PATH}" ]; then
     "\${BIN_PATH}" restore --target-sock /var/run/trim_music.socket --upstream-sock /var/run/trim_music_upstream.socket >> "\${LOG_FILE}" 2>&1 || true
 fi
-rm -f "\${UNIT_FILE}" "\${GATEWAY_SOCK}" 2>/dev/null || true
+cleanup_gateway_socks
+rm -f "\${UNIT_FILE}" 2>/dev/null || true
 systemctl daemon-reload 2>/dev/null || true
 
 # 备份用户设置与平台登录凭据至 /var/lib/hotmusic-fnos-keep（重装时自动继承，不删用户已下载歌曲）
