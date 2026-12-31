@@ -4395,7 +4395,10 @@ function renderManualForm(platform) {
     `;
   } else if (platform === "netease") {
     box.innerHTML = `
-      <div class="field"><label class="field-label">网易云 Cookie（需包含 MUSIC_U）</label><textarea id="m_cookie" rows="4" placeholder="MUSIC_U=xxx; ..."></textarea></div>
+      <div class="field">
+        <label class="field-label">网易云 Cookie 或 MUSIC_U 值</label>
+        <textarea id="m_cookie" rows="4" placeholder="可直接粘贴完整 Cookie（MUSIC_U=xxx; ...），或仅粘贴浏览器 F12 中的 MUSIC_U 字段值"></textarea>
+      </div>
     `;
   } else if (platform === "kugou") {
     box.innerHTML = `
