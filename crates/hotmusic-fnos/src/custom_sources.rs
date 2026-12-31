@@ -33,10 +33,12 @@ use hotdownloader_core::platforms::Platform;
 
 use crate::registry::{now_secs, OnlineTrackEntry};
 
-const MAX_SCRIPT_BYTES: usize = 2 * 1024 * 1024; // 2 MiB 脚本体积上限
-const SANDBOX_TIMEOUT: Duration = Duration::from_secs(15);
-const SANDBOX_LOOP_LIMIT: u64 = 5_000_000;
-const SANDBOX_RECURSION_LIMIT: usize = 512;
+const MAX_SCRIPT_BYTES: usize = 4 * 1024 * 1024; // 4 MiB 脚本体积上限（兼容多源内嵌聚合脚本）
+const SANDBOX_STACK_BYTES: usize = 32 * 1024 * 1024; // 32 MiB 独立沙箱线程栈（防止深层混淆 AST 栈溢出，尤其在 musl 下）
+const SANDBOX_INIT_TIMEOUT: Duration = Duration::from_secs(28);
+const SANDBOX_ACTION_TIMEOUT: Duration = Duration::from_secs(28);
+const SANDBOX_LOOP_LIMIT: u64 = 50_000_000;
+const SANDBOX_RECURSION_LIMIT: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -161,12 +163,15 @@ pub fn platform_to_lx_key(platform: &str) -> Option<&'static str> {
 pub fn lx_quality_to_hotmusic(lx_q: &str) -> Option<&'static str> {
     match lx_q.trim().to_ascii_lowercase().as_str() {
         "128k" | "128kmp3" => Some("128kmp3"),
+        "192k" | "192kogg" => Some("192kogg"),
         "320k" | "320kmp3" => Some("320kmp3"),
         "flac" | "sq" | "lossless" => Some("flac"),
         "flac24bit" | "hires" | "hr" | "24bit" => Some("hires"),
         "master" | "atmos_plus" | "jymaster" | "臻品母带" => Some("臻品母带"),
         "超清母带" => Some("超清母带"),
         "atmos" | "臻品全景声" => Some("臻品全景声"),
+        "sky" | "沉浸环绕声" => Some("沉浸环绕声"),
+        "jyeffect" | "高清环绕声" => Some("高清环绕声"),
         _ => None,
     }
 }
@@ -175,13 +180,15 @@ pub fn lx_quality_to_hotmusic(lx_q: &str) -> Option<&'static str> {
 fn pick_lx_quality_for_hotmusic<'a>(desired: &str, declared_lx: &'a [String]) -> Option<&'a str> {
     let candidates: &[&str] = match desired {
         "128kmp3" => &["128k", "128kmp3"],
+        "192kogg" | "192kaac" => &["192k", "192kogg"],
         "320kmp3" => &["320k", "320kmp3"],
         "flac" => &["flac", "sq", "lossless"],
         "hires" => &["flac24bit", "hires", "24bit", "hr"],
-        "臻品母带" | "超清母带" => &["master", "atmos_plus", "jymaster"],
-        "臻品全景声" | "臻品全景声 5.1" | "臻品全景声 7.1.4" | "沉浸环绕声" => {
-            &["atmos", "atmos_plus"]
-        }
+        "臻品母带" => &["master", "atmos_plus", "jymaster"],
+        "超清母带" => &["jymaster", "master", "atmos_plus"],
+        "臻品全景声" | "臻品全景声 5.1" | "臻品全景声 7.1.4" => &["atmos", "atmos_plus"],
+        "沉浸环绕声" => &["sky", "atmos", "atmos_plus"],
+        "高清环绕声" => &["jyeffect", "flac24bit", "flac"],
         _ => return None,
     };
     for cand in candidates {
@@ -436,16 +443,33 @@ pub fn parse_lx_script_header(script: &str) -> ScriptHeaderMeta {
 }
 
 // =============================================================================
-// Boa JS 沙箱宿主桥接（线程局部上下文 + 纯函数指针，零 GC Trace 负担）
+// Boa JS 沙箱宿主桥接（32 MiB 栈独立常驻线程 + 真实异步并发 HTTP + 到期时间定时器队列）
 // =============================================================================
+
+struct HttpCompletion {
+    req_id: u64,
+    resp_json: String,
+}
 
 struct SandboxHostState {
     http_client: reqwest::Client,
     tokio_handle: tokio::runtime::Handle,
     deadline: Instant,
+    next_http_id: u64,
+    http_done_tx: std::sync::mpsc::Sender<HttpCompletion>,
+    inflight_aborts: HashMap<u64, tokio::task::AbortHandle>,
+    current_action_id: u64,
     inited_payload: Option<Value>,
     update_alert: Option<String>,
     action_result: Option<Result<Value, String>>,
+}
+
+impl SandboxHostState {
+    fn abort_all_inflight(&mut self) {
+        for (_, handle) in self.inflight_aborts.drain() {
+            handle.abort();
+        }
+    }
 }
 
 thread_local! {
@@ -457,7 +481,9 @@ struct SandboxHostGuard;
 impl Drop for SandboxHostGuard {
     fn drop(&mut self) {
         SANDBOX_HOST.with(|cell| {
-            *cell.borrow_mut() = None;
+            if let Some(mut st) = cell.borrow_mut().take() {
+                st.abort_all_inflight();
+            }
         });
     }
 }
@@ -494,12 +520,36 @@ fn host_emit(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsVal
                     }
                 }
                 "resolve" => {
-                    let val = serde_json::from_str::<Value>(&payload_raw)
-                        .unwrap_or(Value::String(payload_raw));
-                    st.action_result = Some(Ok(val));
+                    if let Ok(wrapper) = serde_json::from_str::<Value>(&payload_raw) {
+                        if let Some(aid) = wrapper.get("actionId").and_then(Value::as_u64) {
+                            if aid == st.current_action_id && st.action_result.is_none() {
+                                st.action_result = Some(Ok(wrapper["value"].clone()));
+                            }
+                            return;
+                        }
+                    }
+                    if st.action_result.is_none() {
+                        let val = serde_json::from_str::<Value>(&payload_raw)
+                            .unwrap_or(Value::String(payload_raw));
+                        st.action_result = Some(Ok(val));
+                    }
                 }
                 "reject" => {
-                    st.action_result = Some(Err(payload_raw));
+                    if let Ok(wrapper) = serde_json::from_str::<Value>(&payload_raw) {
+                        if let Some(aid) = wrapper.get("actionId").and_then(Value::as_u64) {
+                            if aid == st.current_action_id && st.action_result.is_none() {
+                                let msg = wrapper["error"]
+                                    .as_str()
+                                    .unwrap_or("音源脚本解析失败")
+                                    .to_string();
+                                st.action_result = Some(Err(msg));
+                            }
+                            return;
+                        }
+                    }
+                    if st.action_result.is_none() {
+                        st.action_result = Some(Err(payload_raw));
+                    }
                 }
                 "log" => {
                     log::debug!("[LX-JS] {payload_raw}");
@@ -808,30 +858,45 @@ fn host_zlib(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsVal
     Ok(JsValue::from(js_string!(encoded.as_str())))
 }
 
-fn host_http_request(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+/// 异步启动非阻塞 HTTP 请求（支持多源聚合脚本并发竞速与随时中止失败分支，并对音频流探测自动限流）。
+fn host_http_start(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
     let req_raw = js_arg_str(args, 0, ctx)?;
     let req_val: Value = serde_json::from_str(&req_raw).unwrap_or_else(|_| json!({}));
 
-    let resp_json = SANDBOX_HOST.with(|cell| -> Value {
-        let borrow = cell.borrow();
-        let Some(state) = borrow.as_ref() else {
-            return json!({ "ok": false, "error": "沙箱上下文未就绪" });
+    let req_id = SANDBOX_HOST.with(|cell| -> u64 {
+        let mut borrow = cell.borrow_mut();
+        let Some(state) = borrow.as_mut() else {
+            return 0;
         };
+        state.next_http_id += 1;
+        let id = state.next_http_id;
+        let tx = state.http_done_tx.clone();
         let now = Instant::now();
         if now >= state.deadline {
-            return json!({ "ok": false, "error": "音源脚本执行超时" });
+            let _ = tx.send(HttpCompletion {
+                req_id: id,
+                resp_json: json!({ "ok": false, "error": "音源脚本执行超时" }).to_string(),
+            });
+            return id;
         }
+
         let remaining = state.deadline.saturating_duration_since(now);
         let req_timeout_ms = req_val["timeout"]
             .as_u64()
             .unwrap_or(10_000)
-            .clamp(1_000, 15_000);
+            .clamp(1_000, 20_000);
         let effective_timeout = Duration::from_millis(req_timeout_ms).min(remaining);
 
-        let url_str = req_val["url"].as_str().unwrap_or("").trim();
-        let parsed_url = match reqwest::Url::parse(url_str) {
+        let url_str = req_val["url"].as_str().unwrap_or("").trim().to_string();
+        let parsed_url = match reqwest::Url::parse(&url_str) {
             Ok(u) if matches!(u.scheme(), "http" | "https") => u,
-            _ => return json!({ "ok": false, "error": format!("无效请求 URL: {url_str}") }),
+            _ => {
+                let _ = tx.send(HttpCompletion {
+                    req_id: id,
+                    resp_json: json!({ "ok": false, "error": format!("无效请求 URL: {url_str}") }).to_string(),
+                });
+                return id;
+            }
         };
 
         let method_str = req_val["method"]
@@ -843,6 +908,7 @@ fn host_http_request(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
             .unwrap_or(reqwest::Method::GET);
 
         let mut hdr_map = HeaderMap::new();
+        let mut is_range_probe = false;
         if let Some(obj) = req_val["headers"].as_object() {
             for (k, v) in obj {
                 let val_s = match v {
@@ -851,6 +917,9 @@ fn host_http_request(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
                     Value::Bool(b) => b.to_string(),
                     _ => continue,
                 };
+                if k.eq_ignore_ascii_case("range") && val_s.contains("0-0") {
+                    is_range_probe = true;
+                }
                 if let (Ok(hn), Ok(hv)) = (
                     HeaderName::from_bytes(k.as_bytes()),
                     HeaderValue::from_str(&val_s),
@@ -872,11 +941,10 @@ fn host_http_request(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
             .as_str()
             .filter(|s| !s.is_empty())
             .and_then(|s| B64.decode(s.as_bytes()).ok());
-
         let follow_redirect = req_val["followRedirect"].as_bool().unwrap_or(true);
         let client = state.http_client.clone();
 
-        state.tokio_handle.block_on(async move {
+        let join_handle = state.tokio_handle.spawn(async move {
             let fut = async {
                 let active_client = if follow_redirect {
                     client
@@ -895,7 +963,7 @@ fn host_http_request(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
                 if let Some(b) = body_bytes {
                     builder = builder.body(b);
                 }
-                let resp = builder.send().await.map_err(|e| e.to_string())?;
+                let mut resp = builder.send().await.map_err(|e| e.to_string())?;
                 let status_code = resp.status().as_u16();
                 let status_message = resp
                     .status()
@@ -911,12 +979,37 @@ fn host_http_request(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
                         );
                     }
                 }
-                let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-                if bytes.len() > 8 * 1024 * 1024 {
-                    return Err("响应体积超过 8 MiB 安全限制".to_string());
+                let ct = headers_json
+                    .get("content-type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let is_media_stream = is_range_probe
+                    || ct.starts_with("audio/")
+                    || ct.starts_with("video/");
+
+                let max_read = if is_media_stream {
+                    16 * 1024 // 音频体积探活（如星尘 probeUrl）若遇上游忽略 Range 返回整曲流，最多读 16 KiB 即截断返回响应头
+                } else {
+                    8 * 1024 * 1024
+                };
+
+                let mut collected = Vec::new();
+                while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+                    if collected.len() + chunk.len() > max_read {
+                        if is_media_stream {
+                            let remain = max_read.saturating_sub(collected.len());
+                            collected.extend_from_slice(&chunk[..remain]);
+                            break;
+                        } else {
+                            return Err("响应体积超过 8 MiB 安全限制".to_string());
+                        }
+                    }
+                    collected.extend_from_slice(&chunk);
                 }
-                let body_b64 = B64.encode(&bytes);
-                let body_text = String::from_utf8_lossy(&bytes).into_owned();
+
+                let body_b64 = B64.encode(&collected);
+                let body_text = String::from_utf8_lossy(&collected).into_owned();
                 Ok::<Value, String>(json!({
                     "ok": true,
                     "statusCode": status_code,
@@ -926,16 +1019,37 @@ fn host_http_request(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResu
                     "bodyText": body_text,
                 }))
             };
-            match tokio::time::timeout(effective_timeout, fut).await {
+
+            let resp_val = match tokio::time::timeout(effective_timeout, fut).await {
                 Ok(Ok(v)) => v,
                 Ok(Err(e)) => json!({ "ok": false, "error": e }),
                 Err(_) => json!({ "ok": false, "error": "HTTP 请求超时" }),
-            }
-        })
+            };
+            let _ = tx.send(HttpCompletion {
+                req_id: id,
+                resp_json: resp_val.to_string(),
+            });
+        });
+
+        state.inflight_aborts.insert(id, join_handle.abort_handle());
+        id
     });
 
-    let serialized = resp_json.to_string();
-    Ok(JsValue::from(js_string!(serialized.as_str())))
+    Ok(JsValue::from(req_id as f64))
+}
+
+fn host_http_abort(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult<JsValue> {
+    let req_id = args.get_or_undefined(0).to_u32(ctx).unwrap_or(0) as u64;
+    if req_id > 0 {
+        SANDBOX_HOST.with(|cell| {
+            if let Some(st) = cell.borrow_mut().as_mut() {
+                if let Some(handle) = st.inflight_aborts.remove(&req_id) {
+                    handle.abort();
+                }
+            }
+        });
+    }
+    Ok(JsValue::undefined())
 }
 
 /// 洛雪 `globalThis.lx` + `window.lx` 标准沙箱引导脚本（完整实现 Buffer / crypto / zlib / request / timers / URLSearchParams / JSON.parse 兼容）。
@@ -1216,46 +1330,212 @@ const LX_SANDBOX_BOOTSTRAP_JS: &str = r#"
     };
   }
 
+  if (typeof g.URL === "undefined") {
+    g.URL = class URL {
+      constructor(input, base) {
+        let raw = String(input || "");
+        if (base && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(raw)) {
+          const b = String(base).replace(/\/+$/, "");
+          raw = raw.startsWith("/") ? b.replace(/^(https?:\/\/[^/]+).*$/, "$1") + raw : b + "/" + raw;
+        }
+        const m = raw.match(/^([a-zA-Z][a-zA-Z0-9+.-]*:)\/\/([^/?#]*)([^?#]*)(\?[^#]*)?(#.*)?$/);
+        if (!m) throw new TypeError("Invalid URL: " + raw);
+        this.protocol = m[1].toLowerCase();
+        this.host = m[2];
+        const colonIdx = this.host.lastIndexOf(":");
+        if (colonIdx > 0 && !this.host.endsWith("]")) {
+          this.hostname = this.host.slice(0, colonIdx);
+          this.port = this.host.slice(colonIdx + 1);
+        } else {
+          this.hostname = this.host;
+          this.port = "";
+        }
+        this.pathname = m[3] || "/";
+        this.search = m[4] || "";
+        this.hash = m[5] || "";
+        this.origin = this.protocol + "//" + this.host;
+        this.searchParams = new g.URLSearchParams(this.search);
+      }
+      get href() {
+        const qs = this.searchParams ? this.searchParams.toString() : "";
+        const searchPart = qs ? ("?" + qs) : this.search;
+        return this.protocol + "//" + this.host + this.pathname + searchPart + this.hash;
+      }
+      toString() { return this.href; }
+    };
+  }
+
+  const _fmtLog = (a) => a.map(x => {
+    if (typeof x === "string") return x;
+    try { return JSON.stringify(x); } catch (_) { return String(x); }
+  }).join(" ");
+  const _noop = () => {};
   g.console = {
-    log: (...a) => __hm_emit("log", a.map(x => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")),
-    info: (...a) => __hm_emit("log", a.map(x => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")),
-    warn: (...a) => __hm_emit("log", a.map(x => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")),
-    error: (...a) => __hm_emit("log", a.map(x => (typeof x === "string" ? x : JSON.stringify(x))).join(" ")),
-    debug: () => {}
+    log: (...a) => __hm_emit("log", _fmtLog(a)),
+    info: (...a) => __hm_emit("log", _fmtLog(a)),
+    warn: (...a) => __hm_emit("log", _fmtLog(a)),
+    error: (...a) => __hm_emit("log", _fmtLog(a)),
+    debug: _noop,
+    trace: _noop,
+    dir: _noop,
+    table: _noop,
+    group: (...a) => { if (a.length) __hm_emit("log", _fmtLog(a)); },
+    groupCollapsed: _noop,
+    groupEnd: _noop,
+    time: _noop,
+    timeLog: _noop,
+    timeEnd: _noop,
+    clear: _noop,
+    count: _noop,
+    countReset: _noop,
+    assert: (cond, ...a) => { if (!cond && a.length) __hm_emit("log", _fmtLog(a)); }
   };
 
-  // 单线程协作式定时器队列（由宿主事件循环按序驱动）
+  // 按真实到期时间戳 (dueAt) 排序的单线程协作式定时器队列 + 动作作用域清理
   let _nextTimerId = 1;
+  let _activeActionScope = 0;
   const _timers = new Map();
+
   g.setTimeout = function (fn, delay, ...args) {
     const id = _nextTimerId++;
-    _timers.set(id, { fn, args, once: true, delay: Math.max(0, Number(delay) || 0) });
+    const ms = Math.max(0, Number(delay) || 0);
+    _timers.set(id, {
+      fn,
+      args,
+      once: true,
+      intervalMs: ms,
+      dueAt: Date.now() + ms,
+      scope: _activeActionScope
+    });
     return id;
   };
-  g.clearTimeout = function (id) { _timers.delete(id); };
+  g.clearTimeout = function (id) { _timers.delete(Number(id)); };
   g.setInterval = function (fn, delay, ...args) {
     const id = _nextTimerId++;
-    _timers.set(id, { fn, args, once: false, delay: Math.max(10, Number(delay) || 10) });
+    const ms = Math.max(10, Number(delay) || 10);
+    _timers.set(id, {
+      fn,
+      args,
+      once: false,
+      intervalMs: ms,
+      dueAt: Date.now() + ms,
+      scope: _activeActionScope
+    });
     return id;
   };
-  g.clearInterval = function (id) { _timers.delete(id); };
+  g.clearInterval = function (id) { _timers.delete(Number(id)); };
+  g.setImmediate = function (fn, ...args) { return g.setTimeout(fn, 0, ...args); };
+  g.clearImmediate = function (id) { _timers.delete(Number(id)); };
   g.queueMicrotask = function (fn) { Promise.resolve().then(fn); };
 
-  g.__hm_has_pending_timers = function () {
-    return _timers.size > 0;
+  // 执行所有已到期定时器，并返回距离下一个待执行定时器的剩余毫秒数（无定时器时返回 -1）
+  g.__hm_fire_due_timers = function () {
+    const now = Date.now();
+    const dueIds = [];
+    for (const [id, item] of _timers.entries()) {
+      if (item.dueAt <= now) {
+        dueIds.push([id, item.dueAt]);
+      }
+    }
+    dueIds.sort((a, b) => a[1] - b[1]);
+    for (let i = 0; i < dueIds.length; i++) {
+      const id = dueIds[i][0];
+      const item = _timers.get(id);
+      if (!item) continue;
+      if (item.once) {
+        _timers.delete(id);
+      } else {
+        item.dueAt = Date.now() + item.intervalMs;
+      }
+      if (typeof item.fn === "function") {
+        const prevScope = _activeActionScope;
+        _activeActionScope = item.scope;
+        try {
+          item.fn(...item.args);
+        } finally {
+          _activeActionScope = prevScope;
+        }
+      }
+    }
+
+    if (_timers.size === 0) return -1;
+    const afterNow = Date.now();
+    let minDue = Infinity;
+    for (const item of _timers.values()) {
+      // 忽略初始化阶段注册的 >= 60s 后台轮询定时器（如自动检查脚本更新），避免阻塞初始化返回
+      if (_activeActionScope === 0 && item.scope === 0 && item.intervalMs >= 60000) {
+        continue;
+      }
+      if (item.dueAt < minDue) minDue = item.dueAt;
+    }
+    if (!Number.isFinite(minDue)) return -1;
+    return Math.max(0, minDue - afterNow);
   };
 
-  g.__hm_drain_next_timer = function () {
-    const first = _timers.entries().next();
-    if (first.done) return false;
-    const [id, item] = first.value;
-    if (item.once) {
-      _timers.delete(id);
+  const _httpCallbacks = new Map();
+
+  g.__hm_complete_http = function (reqId, rawRespStr) {
+    const entry = _httpCallbacks.get(reqId);
+    if (!entry) return;
+    _httpCallbacks.delete(reqId);
+    if (entry.aborted || typeof entry.callback !== "function") return;
+
+    const prevScope = _activeActionScope;
+    _activeActionScope = entry.scope;
+    try {
+      const parsed = _origJsonParse(rawRespStr);
+      if (!parsed.ok) {
+        entry.callback(new Error(parsed.error || "Network request failed"), null, null);
+        return;
+      }
+
+      const rawBuf = toLxBuffer(parsed.bodyBase64 || "", "base64");
+      let bodyVal = parsed.bodyText ?? "";
+      const ct = String((parsed.headers && parsed.headers["content-type"]) || "").toLowerCase();
+      const trimmedText = typeof bodyVal === "string" ? bodyVal.trim() : "";
+      if (entry.binary === true) {
+        bodyVal = rawBuf;
+      } else if (
+        entry.wantJson === true ||
+        ct.includes("json") ||
+        trimmedText.startsWith("{") ||
+        trimmedText.startsWith("[")
+      ) {
+        try {
+          bodyVal = _origJsonParse(bodyVal);
+        } catch (_) {}
+      }
+
+      const respObj = {
+        statusCode: parsed.statusCode,
+        statusMessage: parsed.statusMessage || "",
+        headers: parsed.headers || {},
+        body: bodyVal,
+        raw: rawBuf,
+        bytes: rawBuf.length
+      };
+      entry.callback(null, respObj, respObj.body);
+    } catch (err) {
+      if (!entry.aborted) {
+        entry.callback(err instanceof Error ? err : new Error(String(err)), null, null);
+      }
+    } finally {
+      _activeActionScope = prevScope;
     }
-    if (typeof item.fn === "function") {
-      item.fn(...item.args);
+  };
+
+  g.__hm_cleanup_action = function (actionId) {
+    for (const [id, item] of _timers.entries()) {
+      if (item.scope === actionId) {
+        _timers.delete(id);
+      }
     }
-    return true;
+    for (const [reqId, entry] of _httpCallbacks.entries()) {
+      if (entry.scope === actionId) {
+        entry.aborted = true;
+        _httpCallbacks.delete(reqId);
+      }
+    }
   };
 
   const EVENT_NAMES = {
@@ -1281,98 +1561,66 @@ const LX_SANDBOX_BOOTSTRAP_JS: &str = r#"
       options = {};
     }
     const opts = options && typeof options === "object" ? options : {};
-    let aborted = false;
+    const scope = _activeActionScope;
 
-    g.setTimeout(() => {
-      if (aborted || typeof callback !== "function") return;
-      try {
-        const headers = {};
-        if (opts.headers && typeof opts.headers === "object") {
-          for (const k of Object.keys(opts.headers)) {
-            if (opts.headers[k] !== undefined && opts.headers[k] !== null) {
-              headers[k] = String(opts.headers[k]);
-            }
-          }
-        }
-        let method = String(opts.method || "GET").toUpperCase();
-        let bodyBytes = null;
-        const hasContentType = Object.keys(headers).some(k => k.toLowerCase() === "content-type");
-
-        if (opts.form && typeof opts.form === "object") {
-          if (method === "GET") method = "POST";
-          if (!hasContentType) headers["Content-Type"] = "application/x-www-form-urlencoded";
-          bodyBytes = utf8ToBytes(encodeFormPairs(opts.form));
-        } else if (opts.formData && typeof opts.formData === "object") {
-          if (method === "GET") method = "POST";
-          if (!hasContentType) headers["Content-Type"] = "application/x-www-form-urlencoded";
-          bodyBytes = utf8ToBytes(encodeFormPairs(opts.formData));
-        } else if (opts.json && typeof opts.json === "object") {
-          if (!hasContentType) headers["Content-Type"] = "application/json";
-          bodyBytes = utf8ToBytes(JSON.stringify(opts.json));
-        } else if (opts.body !== undefined && opts.body !== null) {
-          if (opts.body instanceof Uint8Array) {
-            bodyBytes = opts.body;
-          } else if (typeof opts.body === "object") {
-            if (!hasContentType) headers["Content-Type"] = "application/json";
-            bodyBytes = utf8ToBytes(JSON.stringify(opts.body));
-          } else {
-            bodyBytes = utf8ToBytes(String(opts.body));
-          }
-        }
-
-        const rawRespStr = __hm_http_request(JSON.stringify({
-          url: String(url || ""),
-          method,
-          headers,
-          bodyBase64: bodyBytes ? bytesToBase64(bodyBytes) : "",
-          timeout: Number(opts.timeout) || 12000,
-          followRedirect: opts.follow_max !== 0 && opts.followRedirect !== false
-        }));
-
-        if (aborted) return;
-        const parsed = _origJsonParse(rawRespStr);
-        if (!parsed.ok) {
-          callback(new Error(parsed.error || "Network request failed"), null, null);
-          return;
-        }
-
-        const rawBuf = toLxBuffer(parsed.bodyBase64 || "", "base64");
-        let bodyVal = parsed.bodyText ?? "";
-        const ct = String((parsed.headers && parsed.headers["content-type"]) || "").toLowerCase();
-        const trimmedText = typeof bodyVal === "string" ? bodyVal.trim() : "";
-        if (
-          opts.binary === true
-        ) {
-          bodyVal = rawBuf;
-        } else if (
-          opts.json === true ||
-          ct.includes("json") ||
-          trimmedText.startsWith("{") ||
-          trimmedText.startsWith("[")
-        ) {
-          try {
-            bodyVal = _origJsonParse(bodyVal);
-          } catch (_) {}
-        }
-
-        const respObj = {
-          statusCode: parsed.statusCode,
-          statusMessage: parsed.statusMessage || "",
-          headers: parsed.headers || {},
-          body: bodyVal,
-          raw: rawBuf,
-          bytes: rawBuf.length
-        };
-        callback(null, respObj, respObj.body);
-      } catch (err) {
-        if (!aborted) {
-          callback(err instanceof Error ? err : new Error(String(err)), null, null);
+    let headers = {};
+    if (opts.headers && typeof opts.headers === "object") {
+      for (const k of Object.keys(opts.headers)) {
+        if (opts.headers[k] !== undefined && opts.headers[k] !== null) {
+          headers[k] = String(opts.headers[k]);
         }
       }
-    }, 0);
+    }
+    let method = String(opts.method || "GET").toUpperCase();
+    let bodyBytes = null;
+    const hasContentType = Object.keys(headers).some(k => k.toLowerCase() === "content-type");
+
+    if (opts.form && typeof opts.form === "object") {
+      if (method === "GET") method = "POST";
+      if (!hasContentType) headers["Content-Type"] = "application/x-www-form-urlencoded";
+      bodyBytes = utf8ToBytes(encodeFormPairs(opts.form));
+    } else if (opts.formData && typeof opts.formData === "object") {
+      if (method === "GET") method = "POST";
+      if (!hasContentType) headers["Content-Type"] = "application/x-www-form-urlencoded";
+      bodyBytes = utf8ToBytes(encodeFormPairs(opts.formData));
+    } else if (opts.json && typeof opts.json === "object") {
+      if (!hasContentType) headers["Content-Type"] = "application/json";
+      bodyBytes = utf8ToBytes(JSON.stringify(opts.json));
+    } else if (opts.body !== undefined && opts.body !== null) {
+      if (opts.body instanceof Uint8Array) {
+        bodyBytes = opts.body;
+      } else if (typeof opts.body === "object") {
+        if (!hasContentType) headers["Content-Type"] = "application/json";
+        bodyBytes = utf8ToBytes(JSON.stringify(opts.body));
+      } else {
+        bodyBytes = utf8ToBytes(String(opts.body));
+      }
+    }
+
+    const reqId = __hm_http_start(JSON.stringify({
+      url: String(url || ""),
+      method,
+      headers,
+      bodyBase64: bodyBytes ? bytesToBase64(bodyBytes) : "",
+      timeout: Number(opts.timeout) || 12000,
+      followRedirect: opts.follow_max !== 0 && opts.followRedirect !== false
+    }));
+
+    const entry = {
+      callback,
+      aborted: false,
+      binary: opts.binary === true,
+      wantJson: opts.json === true,
+      scope
+    };
+    _httpCallbacks.set(reqId, entry);
 
     return function cancelRequest() {
-      aborted = true;
+      if (!entry.aborted) {
+        entry.aborted = true;
+        _httpCallbacks.delete(reqId);
+        __hm_http_abort(reqId);
+      }
     };
   }
 
@@ -1468,24 +1716,28 @@ const LX_SANDBOX_BOOTSTRAP_JS: &str = r#"
     }
   };
 
-  g.__hm_dispatch_lx_request = function (payloadJson) {
+  g.__hm_dispatch_lx_request = function (actionId, payloadJson) {
     const handler = _listeners[EVENT_NAMES.request];
     if (typeof handler !== "function") {
-      __hm_emit("reject", "音源脚本未注册 EVENT_NAMES.request 处理器");
+      __hm_emit("reject", JSON.stringify({ actionId, error: "音源脚本未注册 EVENT_NAMES.request 处理器" }));
       return;
     }
+    const prevScope = _activeActionScope;
+    _activeActionScope = actionId;
     try {
       const payload = _origJsonParse(payloadJson);
       Promise.resolve(handler(payload)).then(
-        (res) => __hm_emit("resolve", JSON.stringify(res === undefined ? null : res)),
+        (res) => __hm_emit("resolve", JSON.stringify({ actionId, value: res === undefined ? null : res })),
         (err) => {
           const msg = err && err.message ? err.message : String(err || "音源脚本解析失败");
-          __hm_emit("reject", msg);
+          __hm_emit("reject", JSON.stringify({ actionId, error: msg }));
         }
       );
     } catch (err) {
       const msg = err && err.message ? err.message : String(err || "音源脚本调用异常");
-      __hm_emit("reject", msg);
+      __hm_emit("reject", JSON.stringify({ actionId, error: msg }));
+    } finally {
+      _activeActionScope = prevScope;
     }
   };
 })();
@@ -1505,7 +1757,8 @@ fn create_lx_context(raw_script: &str, header: &ScriptHeaderMeta) -> Result<Cont
         ("__hm_aes_encrypt", 4, host_aes_encrypt),
         ("__hm_rsa_encrypt", 3, host_rsa_encrypt),
         ("__hm_zlib", 2, host_zlib),
-        ("__hm_http_request", 1, host_http_request),
+        ("__hm_http_start", 1, host_http_start),
+        ("__hm_http_abort", 1, host_http_abort),
     ] {
         ctx.register_global_builtin_callable(
             js_string!(name),
@@ -1532,29 +1785,84 @@ fn create_lx_context(raw_script: &str, header: &ScriptHeaderMeta) -> Result<Cont
     Ok(ctx)
 }
 
-fn pump_sandbox_event_loop<F>(ctx: &mut Context, deadline: Instant, is_done: F) -> Result<(), String>
+fn deliver_http_completion_to_js(ctx: &mut Context, item: HttpCompletion) {
+    SANDBOX_HOST.with(|cell| {
+        if let Some(st) = cell.borrow_mut().as_mut() {
+            st.inflight_aborts.remove(&item.req_id);
+        }
+    });
+    let lit = serde_json::to_string(&item.resp_json).unwrap_or_else(|_| "\"{}\"".into());
+    let code = format!("globalThis.__hm_complete_http({}, {lit});", item.req_id);
+    let _ = ctx.eval(Source::from_bytes(code.as_bytes()));
+    let _ = ctx.run_jobs();
+}
+
+fn pump_sandbox_event_loop<F>(
+    ctx: &mut Context,
+    http_done_rx: &std::sync::mpsc::Receiver<HttpCompletion>,
+    deadline: Instant,
+    is_done: F,
+) -> Result<(), String>
 where
     F: Fn() -> bool,
 {
-    for _ in 0..512 {
+    loop {
         let _ = ctx.run_jobs();
+        while let Ok(done_http) = http_done_rx.try_recv() {
+            deliver_http_completion_to_js(ctx, done_http);
+            if is_done() {
+                return Ok(());
+            }
+        }
         if is_done() {
             return Ok(());
         }
-        if Instant::now() >= deadline {
+
+        let wait_ms = ctx
+            .eval(Source::from_bytes(b"globalThis.__hm_fire_due_timers()"))
+            .ok()
+            .and_then(|v| v.to_number(ctx).ok())
+            .map(|n| n as i64)
+            .unwrap_or(-1);
+        let _ = ctx.run_jobs();
+
+        while let Ok(done_http) = http_done_rx.try_recv() {
+            deliver_http_completion_to_js(ctx, done_http);
+            if is_done() {
+                return Ok(());
+            }
+        }
+        if is_done() {
+            return Ok(());
+        }
+
+        let now = Instant::now();
+        if now >= deadline {
             return Err("音源脚本执行超时".into());
         }
-        let drained = ctx
-            .eval(Source::from_bytes(b"globalThis.__hm_drain_next_timer()"))
-            .ok()
-            .and_then(|v| v.as_boolean())
-            .unwrap_or(false);
-        let _ = ctx.run_jobs();
-        if is_done() {
-            return Ok(());
-        }
-        if !drained {
+
+        let inflight_count = SANDBOX_HOST.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .map(|st| st.inflight_aborts.len())
+                .unwrap_or(0)
+        });
+        if inflight_count == 0 && wait_ms < 0 {
             break;
+        }
+        if wait_ms == 0 {
+            continue;
+        }
+
+        let mut sleep_dur = deadline.saturating_duration_since(now);
+        if wait_ms > 0 {
+            sleep_dur = sleep_dur.min(Duration::from_millis(wait_ms as u64));
+        }
+        if let Ok(done_http) = http_done_rx.recv_timeout(sleep_dur) {
+            deliver_http_completion_to_js(ctx, done_http);
+            if is_done() {
+                return Ok(());
+            }
         }
     }
     Ok(())
@@ -1643,51 +1951,229 @@ fn extract_capabilities_from_inited(inited: &Value) -> Result<Vec<LxPlatformCapa
     Ok(caps)
 }
 
-async fn init_lx_script_in_sandbox(
-    http_client: reqwest::Client,
-    raw_script: String,
-) -> Result<(ScriptHeaderMeta, Vec<LxPlatformCapability>, Option<String>), String> {
-    let tokio_handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        let header = parse_lx_script_header(&raw_script);
-        let deadline = Instant::now() + SANDBOX_TIMEOUT;
-        SANDBOX_HOST.with(|cell| {
-            *cell.borrow_mut() = Some(SandboxHostState {
-                http_client,
-                tokio_handle,
-                deadline,
-                inited_payload: None,
-                update_alert: None,
-                action_result: None,
-            });
-        });
-        let _guard = SandboxHostGuard;
+enum LxWorkerCommand {
+    Dispatch {
+        lx_source: String,
+        action: String,
+        lx_quality: Option<String>,
+        music_info: Value,
+        reply: tokio::sync::oneshot::Sender<Result<Value, String>>,
+    },
+}
 
-        let mut ctx = create_lx_context(&raw_script, &header)?;
-        ctx.eval(Source::from_bytes(raw_script.as_bytes()))
-            .map_err(|e| format!("执行洛雪音源脚本语法或运行时错误: {e}"))?;
+#[derive(Clone)]
+struct LxWorkerHandle {
+    cmd_tx: std::sync::mpsc::Sender<LxWorkerCommand>,
+}
 
-        pump_sandbox_event_loop(&mut ctx, deadline, || {
-            SANDBOX_HOST.with(|cell| {
-                cell.borrow()
-                    .as_ref()
-                    .is_some_and(|st| st.inited_payload.is_some())
+impl LxWorkerHandle {
+    /// 在 32 MiB 独立栈线程上启动并常驻洛雪 JS 沙箱实例：
+    /// - 彻底解决 musl Linux / Tokio 默认小栈在大体积混淆脚本（如 820 KB `juhe.js`）下触发线程栈溢出的问题；
+    /// - 初始化仅执行一次，后续每次搜歌播放/下载零重复解析开销，并保留脚本内部测速打分与短期直链缓存。
+    async fn spawn_and_init(
+        http_client: reqwest::Client,
+        raw_script: String,
+    ) -> Result<(Self, ScriptHeaderMeta, Vec<LxPlatformCapability>, Option<String>), String> {
+        let tokio_handle = tokio::runtime::Handle::current();
+        let (init_tx, init_rx) = tokio::sync::oneshot::channel();
+        let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<LxWorkerCommand>();
+
+        std::thread::Builder::new()
+            .name("hm-lx-sandbox".to_string())
+            .stack_size(SANDBOX_STACK_BYTES)
+            .spawn(move || {
+                let (http_done_tx, http_done_rx) = std::sync::mpsc::channel::<HttpCompletion>();
+                let header = parse_lx_script_header(&raw_script);
+                let init_deadline = Instant::now() + SANDBOX_INIT_TIMEOUT;
+
+                SANDBOX_HOST.with(|cell| {
+                    *cell.borrow_mut() = Some(SandboxHostState {
+                        http_client,
+                        tokio_handle,
+                        deadline: init_deadline,
+                        next_http_id: 0,
+                        http_done_tx,
+                        inflight_aborts: HashMap::new(),
+                        current_action_id: 0,
+                        inited_payload: None,
+                        update_alert: None,
+                        action_result: None,
+                    });
+                });
+                let _guard = SandboxHostGuard;
+
+                let mut ctx = match create_lx_context(&raw_script, &header) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = init_tx.send(Err(e));
+                        return;
+                    }
+                };
+
+                if let Err(e) = ctx.eval(Source::from_bytes(raw_script.as_bytes())) {
+                    let _ = init_tx.send(Err(format!("执行洛雪音源脚本语法或运行时错误: {e}")));
+                    return;
+                }
+
+                let pump_res = pump_sandbox_event_loop(&mut ctx, &http_done_rx, init_deadline, || {
+                    SANDBOX_HOST.with(|cell| {
+                        cell.borrow()
+                            .as_ref()
+                            .is_some_and(|st| st.inited_payload.is_some())
+                    })
+                });
+                if let Err(e) = pump_res {
+                    let _ = init_tx.send(Err(e));
+                    return;
+                }
+
+                let (inited_opt, alert_opt) = SANDBOX_HOST.with(|cell| {
+                    let mut b = cell.borrow_mut();
+                    let st = b.as_mut().unwrap();
+                    st.abort_all_inflight();
+                    (st.inited_payload.take(), st.update_alert.take())
+                });
+                while http_done_rx.try_recv().is_ok() {}
+
+                let Some(inited) = inited_opt else {
+                    let _ = init_tx.send(Err(
+                        "音源脚本未触发 lx.send(EVENT_NAMES.inited, ...) 初始化事件，请确认它是有效的洛雪自定义音源 (.js)".into(),
+                    ));
+                    return;
+                };
+
+                let caps = match extract_capabilities_from_inited(&inited) {
+                    Ok(c) => c,
+                    Err(e) => {
+                        let _ = init_tx.send(Err(e));
+                        return;
+                    }
+                };
+
+                if init_tx.send(Ok((header, caps, alert_opt))).is_err() {
+                    return;
+                }
+
+                // 进入常驻事件等待循环：收到单曲请求即复用已初始化上下文执行
+                let mut action_seq: u64 = 0;
+                while let Ok(cmd) = cmd_rx.recv() {
+                    match cmd {
+                        LxWorkerCommand::Dispatch {
+                            lx_source,
+                            action,
+                            lx_quality,
+                            music_info,
+                            reply,
+                        } => {
+                            if reply.is_closed() {
+                                continue;
+                            }
+                            action_seq = action_seq.wrapping_add(1).max(1);
+                            let action_deadline = Instant::now() + SANDBOX_ACTION_TIMEOUT;
+                            SANDBOX_HOST.with(|cell| {
+                                if let Some(st) = cell.borrow_mut().as_mut() {
+                                    st.abort_all_inflight();
+                                    st.deadline = action_deadline;
+                                    st.current_action_id = action_seq;
+                                    st.action_result = None;
+                                }
+                            });
+                            while http_done_rx.try_recv().is_ok() {}
+
+                            let mut info_obj = json!({
+                                "musicInfo": music_info,
+                            });
+                            if let Some(q) = lx_quality {
+                                info_obj["type"] = json!(q);
+                                info_obj["quality"] = json!(q);
+                            }
+                            let req_payload = json!({
+                                "source": lx_source,
+                                "action": action,
+                                "info": info_obj,
+                            });
+                            let payload_literal =
+                                serde_json::to_string(&req_payload.to_string()).unwrap();
+                            let dispatch_code = format!(
+                                "globalThis.__hm_dispatch_lx_request({action_seq}, {payload_literal});"
+                            );
+
+                            let eval_res = ctx
+                                .eval(Source::from_bytes(dispatch_code.as_bytes()))
+                                .map_err(|e| format!("触发音源请求失败: {e}"));
+
+                            let final_res = match eval_res {
+                                Err(e) => Err(e),
+                                Ok(_) => {
+                                    let wait_res = pump_sandbox_event_loop(
+                                        &mut ctx,
+                                        &http_done_rx,
+                                        action_deadline,
+                                        || {
+                                            SANDBOX_HOST.with(|cell| {
+                                                cell.borrow()
+                                                    .as_ref()
+                                                    .is_some_and(|st| st.action_result.is_some())
+                                            })
+                                        },
+                                    );
+                                    let outcome = SANDBOX_HOST.with(|cell| {
+                                        cell.borrow_mut().as_mut().and_then(|st| {
+                                            st.abort_all_inflight();
+                                            st.action_result.take()
+                                        })
+                                    });
+                                    match outcome {
+                                        Some(Ok(val)) => Ok(val),
+                                        Some(Err(err)) => Err(sanitize_fallback_safe_error(&err)),
+                                        None => match wait_res {
+                                            Err(e) => Err(e),
+                                            Ok(()) => Err("音源脚本未在超时时间内返回结果".into()),
+                                        },
+                                    }
+                                }
+                            };
+
+                            // 清理本次动作关联的未到期超时定时器与残余 HTTP 回调句柄
+                            let cleanup_code =
+                                format!("globalThis.__hm_cleanup_action({action_seq});");
+                            let _ = ctx.eval(Source::from_bytes(cleanup_code.as_bytes()));
+                            while http_done_rx.try_recv().is_ok() {}
+
+                            let _ = reply.send(final_res);
+                        }
+                    }
+                }
             })
-        })?;
+            .map_err(|e| format!("创建洛雪沙箱线程失败: {e}"))?;
 
-        let (inited_opt, alert_opt) = SANDBOX_HOST.with(|cell| {
-            let mut b = cell.borrow_mut();
-            let st = b.as_mut().unwrap();
-            (st.inited_payload.take(), st.update_alert.take())
-        });
+        let (header, caps, alert) = init_rx
+            .await
+            .map_err(|_| "洛雪沙箱初始化线程意外终止（可能脚本体积或递归深度超限）".to_string())??;
+        Ok((Self { cmd_tx }, header, caps, alert))
+    }
 
-        let inited = inited_opt
-            .ok_or("音源脚本未触发 lx.send(EVENT_NAMES.inited, ...) 初始化事件，请确认它是有效的洛雪自定义音源 (.js)")?;
-        let caps = extract_capabilities_from_inited(&inited)?;
-        Ok((header, caps, alert_opt))
-    })
-    .await
-    .map_err(|e| format!("沙箱线程执行异常: {e}"))?
+    async fn dispatch(
+        &self,
+        lx_source: String,
+        action: String,
+        lx_quality: Option<String>,
+        music_info: Value,
+    ) -> Result<Value, String> {
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+        self.cmd_tx
+            .send(LxWorkerCommand::Dispatch {
+                lx_source,
+                action,
+                lx_quality,
+                music_info,
+                reply: reply_tx,
+            })
+            .map_err(|_| "洛雪沙箱工作线程已退出".to_string())?;
+        reply_rx
+            .await
+            .map_err(|_| "等待洛雪沙箱结果时工作线程异常断开".to_string())?
+    }
 }
 
 fn format_mm_ss(duration_s: u64) -> String {
@@ -1780,10 +2266,22 @@ fn build_lx_music_info(target: &ParsedLinkTarget, hint: Option<&OnlineTrackEntry
         "copyrightId": target.migu_copyright_id,
     });
 
+    let top_song_id = match target.platform_str {
+        "qqmusic" => json!(target.song_mid),
+        "kugou" | "migu" => json!(meta_song_id),
+        _ => {
+            if song_id_num > 0 {
+                json!(song_id_num)
+            } else {
+                json!(meta_song_id)
+            }
+        }
+    };
+
     json!({
         "id": format!("{}_{}", target.lx_source, primary_songmid),
         "songmid": primary_songmid,
-        "songId": if song_id_num > 0 { json!(song_id_num) } else { json!(meta_song_id) },
+        "songId": top_song_id,
         "name": title,
         "singer": artist,
         "source": target.lx_source,
@@ -1803,82 +2301,6 @@ fn build_lx_music_info(target: &ParsedLinkTarget, hint: Option<&OnlineTrackEntry
     })
 }
 
-async fn execute_lx_script_action(
-    http_client: reqwest::Client,
-    raw_script: String,
-    lx_source: String,
-    action: String,
-    lx_quality: Option<String>,
-    music_info: Value,
-) -> Result<Value, String> {
-    let tokio_handle = tokio::runtime::Handle::current();
-    tokio::task::spawn_blocking(move || {
-        let header = parse_lx_script_header(&raw_script);
-        let deadline = Instant::now() + SANDBOX_TIMEOUT;
-        SANDBOX_HOST.with(|cell| {
-            *cell.borrow_mut() = Some(SandboxHostState {
-                http_client,
-                tokio_handle,
-                deadline,
-                inited_payload: None,
-                update_alert: None,
-                action_result: None,
-            });
-        });
-        let _guard = SandboxHostGuard;
-
-        let mut ctx = create_lx_context(&raw_script, &header)?;
-        ctx.eval(Source::from_bytes(raw_script.as_bytes()))
-            .map_err(|e| format!("加载音源脚本失败: {e}"))?;
-
-        pump_sandbox_event_loop(&mut ctx, deadline, || {
-            SANDBOX_HOST.with(|cell| {
-                cell.borrow()
-                    .as_ref()
-                    .is_some_and(|st| st.inited_payload.is_some())
-            })
-        })?;
-
-        let mut info_obj = json!({
-            "musicInfo": music_info,
-        });
-        if let Some(q) = lx_quality {
-            info_obj["type"] = json!(q);
-            info_obj["quality"] = json!(q);
-        }
-        let req_payload = json!({
-            "source": lx_source,
-            "action": action,
-            "info": info_obj,
-        });
-        let payload_literal = serde_json::to_string(&req_payload.to_string()).unwrap();
-        let dispatch_code = format!("globalThis.__hm_dispatch_lx_request({payload_literal});");
-        ctx.eval(Source::from_bytes(dispatch_code.as_bytes()))
-            .map_err(|e| format!("触发音源请求失败: {e}"))?;
-
-        pump_sandbox_event_loop(&mut ctx, deadline, || {
-            SANDBOX_HOST.with(|cell| {
-                cell.borrow()
-                    .as_ref()
-                    .is_some_and(|st| st.action_result.is_some())
-            })
-        })?;
-
-        let outcome = SANDBOX_HOST.with(|cell| {
-            cell.borrow_mut()
-                .as_mut()
-                .and_then(|st| st.action_result.take())
-        });
-        match outcome {
-            Some(Ok(val)) => Ok(val),
-            Some(Err(err)) => Err(sanitize_fallback_safe_error(&err)),
-            None => Err("音源脚本未在超时时间内返回结果".into()),
-        }
-    })
-    .await
-    .map_err(|e| format!("沙箱执行异常: {e}"))?
-}
-
 /// 避免错误描述中包含「登录/凭据/凭证」字样而阻断 `DownloadWorker` 的自动降级逻辑。
 pub fn sanitize_fallback_safe_error(raw: &str) -> String {
     raw.replace("登录", "鉴权")
@@ -1893,9 +2315,23 @@ fn validate_resolved_audio_url(raw_url: &str, expected_lossless: bool) -> Result
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
         return Err("自定义音源返回了非 HTTP/HTTPS 音频协议".into());
     }
+    let lower_full = trimmed.to_ascii_lowercase();
     if expected_lossless {
         let lower_path = parsed.path().to_ascii_lowercase();
-        if lower_path.ends_with(".mp3") || lower_path.ends_with(".m4a") || lower_path.ends_with(".aac") {
+        let query_has_lossy = parsed
+            .query()
+            .map(|q| {
+                let lq = q.to_ascii_lowercase();
+                lq.ends_with(".mp3") || lq.contains(".mp3&") || lq.ends_with(".m4a") || lq.contains(".m4a&")
+            })
+            .unwrap_or(false);
+        if lower_full.contains("music.163.com/song/media/outer/url")
+            || lower_path.ends_with(".mp3")
+            || lower_path.ends_with(".m4a")
+            || lower_path.ends_with(".aac")
+            || lower_path.ends_with(".ogg")
+            || query_has_lossy
+        {
             return Err("自定义音源仅返回了有损格式直链，自动切换对应档位".into());
         }
     }
@@ -2130,6 +2566,7 @@ pub struct CustomSourceStore {
     http_client: reqwest::Client,
     sources: RwLock<Vec<CustomSourceEntry>>,
     scripts_cache: RwLock<HashMap<String, String>>,
+    workers: RwLock<HashMap<String, LxWorkerHandle>>,
 }
 
 impl CustomSourceStore {
@@ -2173,7 +2610,51 @@ impl CustomSourceStore {
             http_client,
             sources: RwLock::new(loaded_sources),
             scripts_cache: RwLock::new(loaded_scripts),
+            workers: RwLock::new(HashMap::new()),
         })
+    }
+
+    async fn get_or_spawn_lx_worker(&self, source_id: &str, source_name: &str) -> Result<LxWorkerHandle, String> {
+        if let Some(existing) = self.workers.read().unwrap().get(source_id).cloned() {
+            return Ok(existing);
+        }
+        let script = self
+            .scripts_cache
+            .read()
+            .unwrap()
+            .get(source_id)
+            .cloned()
+            .ok_or_else(|| format!("音源「{source_name}」脚本文件缺失"))?;
+        let (worker, _, _, _) = LxWorkerHandle::spawn_and_init(self.http_client.clone(), script).await?;
+        self.workers
+            .write()
+            .unwrap()
+            .insert(source_id.to_string(), worker.clone());
+        Ok(worker)
+    }
+
+    async fn dispatch_lx_action(
+        &self,
+        source_id: &str,
+        source_name: &str,
+        lx_source: String,
+        action: String,
+        lx_quality: Option<String>,
+        music_info: Value,
+    ) -> Result<Value, String> {
+        let worker = self.get_or_spawn_lx_worker(source_id, source_name).await?;
+        match worker
+            .dispatch(lx_source.clone(), action.clone(), lx_quality.clone(), music_info.clone())
+            .await
+        {
+            Ok(v) => Ok(v),
+            Err(e) if e.contains("工作线程已退出") || e.contains("工作线程异常断开") => {
+                self.workers.write().unwrap().remove(source_id);
+                let fresh = self.get_or_spawn_lx_worker(source_id, source_name).await?;
+                fresh.dispatch(lx_source, action, lx_quality, music_info).await
+            }
+            Err(e) => Err(e),
+        }
     }
 
     pub fn list(&self) -> Vec<CustomSourceEntry> {
@@ -2234,15 +2715,15 @@ impl CustomSourceStore {
             return Err("音源脚本内容不能为空".into());
         }
         if cleaned.len() > MAX_SCRIPT_BYTES {
-            return Err("音源脚本体积超过 2 MiB 上限".into());
+            return Err("音源脚本体积超过 4 MiB 上限".into());
         }
         let lower_head = cleaned.trim_start()[..cleaned.trim_start().len().min(64)].to_ascii_lowercase();
         if lower_head.starts_with("<!doctype html") || lower_head.starts_with("<html") {
             return Err("拉取到的是网页 HTML 而非 .js 脚本，请使用 Raw 原始脚本直链".into());
         }
 
-        let (header, caps, alert) =
-            init_lx_script_in_sandbox(self.http_client.clone(), cleaned.clone()).await?;
+        let (worker, header, caps, alert) =
+            LxWorkerHandle::spawn_and_init(self.http_client.clone(), cleaned.clone()).await?;
 
         let now = now_secs();
         let id = replace_id
@@ -2266,6 +2747,7 @@ impl CustomSourceStore {
             .iter()
             .find(|s| s.id == id)
             .map(|s| (s.created_at, s.enabled));
+        let is_enabled = existing_created.map(|(_, en)| en).unwrap_or(true);
         let entry = CustomSourceEntry {
             id: id.clone(),
             kind: CustomSourceKind::LxScript,
@@ -2275,7 +2757,7 @@ impl CustomSourceStore {
             description: header.description,
             homepage: header.homepage,
             source_url: source_url.map(|u| u.trim().to_string()).filter(|u| !u.is_empty()),
-            enabled: existing_created.map(|(_, en)| en).unwrap_or(true),
+            enabled: is_enabled,
             capabilities: caps,
             http_config: None,
             update_alert: alert,
@@ -2288,7 +2770,12 @@ impl CustomSourceStore {
         } else {
             guard.push(entry.clone());
         }
-        self.scripts_cache.write().unwrap().insert(id, cleaned);
+        self.scripts_cache.write().unwrap().insert(id.clone(), cleaned);
+        if is_enabled {
+            self.workers.write().unwrap().insert(id, worker);
+        } else {
+            self.workers.write().unwrap().remove(&id);
+        }
         self.persist_locked(&guard)?;
         Ok(entry)
     }
@@ -2304,30 +2791,78 @@ impl CustomSourceStore {
         if !matches!(parsed.scheme(), "http" | "https") {
             return Err("仅支持 http:// 或 https:// 协议".into());
         }
-        let resp = self
-            .http_client
-            .get(parsed.clone())
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await
-            .map_err(|e| format!("下载音源脚本失败: {e}"))?
-            .error_for_status()
-            .map_err(|e| format!("下载音源脚本 HTTP 错误: {e}"))?;
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| format!("读取音源脚本失败: {e}"))?;
+
+        // 针对国内家庭宽带下部分 jsDelivr 节点偶发超时/重置的问题，失败时自动尝试备用 jsDelivr CDN 镜像
+        let mut candidate_urls = vec![parsed.clone()];
+        if let Some(host) = parsed.host_str() {
+            let jsdelivr_hosts = [
+                "gcore.jsdelivr.net",
+                "testingcf.jsdelivr.net",
+                "fastly.jsdelivr.net",
+                "cdn.jsdelivr.net",
+            ];
+            if jsdelivr_hosts.iter().any(|h| h.eq_ignore_ascii_case(host)) {
+                for mirror_host in jsdelivr_hosts {
+                    if !mirror_host.eq_ignore_ascii_case(host) {
+                        let mut alt = parsed.clone();
+                        if alt.set_host(Some(mirror_host)).is_ok() {
+                            candidate_urls.push(alt);
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut last_err = String::new();
+        let mut fetched_bytes = None;
+        for cand in &candidate_urls {
+            let res = self
+                .http_client
+                .get(cand.clone())
+                .header(
+                    reqwest::header::USER_AGENT,
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36",
+                )
+                .timeout(Duration::from_secs(22))
+                .send()
+                .await;
+            match res {
+                Ok(resp) => match resp.error_for_status() {
+                    Ok(ok_resp) => match ok_resp.bytes().await {
+                        Ok(b) => {
+                            fetched_bytes = Some(b);
+                            break;
+                        }
+                        Err(e) => last_err = format!("读取音源脚本失败: {e}"),
+                    },
+                    Err(e) => {
+                        // 明确的 404 不再轮询其它镜像
+                        if e.status() == Some(reqwest::StatusCode::NOT_FOUND) {
+                            return Err("下载音源脚本 HTTP 404（请检查脚本链接路径是否正确）".into());
+                        }
+                        last_err = format!("下载音源脚本 HTTP 错误: {e}");
+                    }
+                },
+                Err(e) => {
+                    last_err = format!("下载音源脚本失败: {e}");
+                }
+            }
+        }
+
+        let bytes = fetched_bytes.ok_or_else(|| {
+            if last_err.is_empty() {
+                "下载音源脚本失败".to_string()
+            } else {
+                last_err
+            }
+        })?;
         if bytes.len() > MAX_SCRIPT_BYTES {
-            return Err("远程脚本超过 2 MiB 安全限制".into());
+            return Err("远程脚本超过 4 MiB 安全限制".into());
         }
         let text = String::from_utf8(bytes.to_vec())
             .map_err(|_| "音源脚本必须是 UTF-8 编码文本文件".to_string())?;
-        let fallback_name = parsed
-            .path_segments()
-            .and_then(|s| s.last())
-            .filter(|s| s.ends_with(".js"))
-            .map(|s| s.trim_end_matches(".js"));
-        self.import_lx_script(text, Some(trimmed.to_string()), replace_id, fallback_name)
+        // 仅当脚本头部无 @name 时才作为兜底名，优先使用脚本内声明的 @name！
+        self.import_lx_script(text, Some(trimmed.to_string()), replace_id, None)
             .await
     }
 
@@ -2477,6 +3012,9 @@ impl CustomSourceStore {
         guard[pos].enabled = enabled;
         guard[pos].updated_at = now_secs();
         let updated = guard[pos].clone();
+        if !enabled {
+            self.workers.write().unwrap().remove(id);
+        }
         self.persist_locked(&guard)?;
         Ok(updated)
     }
@@ -2504,6 +3042,7 @@ impl CustomSourceStore {
         if guard.len() == before {
             return Ok(false);
         }
+        self.workers.write().unwrap().remove(id);
         self.scripts_cache.write().unwrap().remove(id);
         let _ = std::fs::remove_file(self.scripts_dir.join(format!("{id}.js")));
         self.persist_locked(&guard)?;
@@ -2536,23 +3075,17 @@ impl CustomSourceStore {
                         )
                     })?
                     .to_string();
-                let script = self
-                    .scripts_cache
-                    .read()
-                    .unwrap()
-                    .get(&source.id)
-                    .cloned()
-                    .ok_or_else(|| format!("音源「{}」脚本文件缺失", source.name))?;
                 let music_info = build_lx_music_info(&target, hint);
-                let val = execute_lx_script_action(
-                    self.http_client.clone(),
-                    script,
-                    cap.lx_key.clone(),
-                    "musicUrl".to_string(),
-                    Some(lx_q),
-                    music_info,
-                )
-                .await?;
+                let val = self
+                    .dispatch_lx_action(
+                        &source.id,
+                        &source.name,
+                        cap.lx_key.clone(),
+                        "musicUrl".to_string(),
+                        Some(lx_q),
+                        music_info,
+                    )
+                    .await?;
                 let url_str = val
                     .as_str()
                     .map(str::to_string)
@@ -2639,9 +3172,8 @@ impl CustomSourceStore {
             .map(|q| q.filename.as_str())
             .unwrap_or("320.mp3");
         let target = parse_link_target(platform, &entry.song_mid, first_file, Some(entry)).ok()?;
-        let candidates: Vec<(CustomSourceEntry, String)> = {
+        let candidates: Vec<CustomSourceEntry> = {
             let srcs = self.sources.read().unwrap();
-            let cache = self.scripts_cache.read().unwrap();
             srcs.iter()
                 .filter(|s| {
                     s.enabled
@@ -2651,21 +3183,22 @@ impl CustomSourceStore {
                                 && c.actions.iter().any(|a| a == "lyric")
                         })
                 })
-                .filter_map(|s| cache.get(&s.id).map(|code| (s.clone(), code.clone())))
+                .cloned()
                 .collect()
         };
 
         let music_info = build_lx_music_info(&target, Some(entry));
-        for (_, code) in candidates {
-            if let Ok(val) = execute_lx_script_action(
-                self.http_client.clone(),
-                code,
-                target.lx_source.to_string(),
-                "lyric".to_string(),
-                None,
-                music_info.clone(),
-            )
-            .await
+        for src in candidates {
+            if let Ok(val) = self
+                .dispatch_lx_action(
+                    &src.id,
+                    &src.name,
+                    target.lx_source.to_string(),
+                    "lyric".to_string(),
+                    None,
+                    music_info.clone(),
+                )
+                .await
             {
                 let lrc = val["lyric"]
                     .as_str()
@@ -2694,9 +3227,8 @@ impl CustomSourceStore {
             .map(|q| q.filename.as_str())
             .unwrap_or("320.mp3");
         let target = parse_link_target(platform, &entry.song_mid, first_file, Some(entry)).ok()?;
-        let candidates: Vec<(CustomSourceEntry, String)> = {
+        let candidates: Vec<CustomSourceEntry> = {
             let srcs = self.sources.read().unwrap();
-            let cache = self.scripts_cache.read().unwrap();
             srcs.iter()
                 .filter(|s| {
                     s.enabled
@@ -2706,21 +3238,22 @@ impl CustomSourceStore {
                                 && c.actions.iter().any(|a| a == "pic")
                         })
                 })
-                .filter_map(|s| cache.get(&s.id).map(|code| (s.clone(), code.clone())))
+                .cloned()
                 .collect()
         };
 
         let music_info = build_lx_music_info(&target, Some(entry));
-        for (_, code) in candidates {
-            if let Ok(val) = execute_lx_script_action(
-                self.http_client.clone(),
-                code,
-                target.lx_source.to_string(),
-                "pic".to_string(),
-                None,
-                music_info.clone(),
-            )
-            .await
+        for src in candidates {
+            if let Ok(val) = self
+                .dispatch_lx_action(
+                    &src.id,
+                    &src.name,
+                    target.lx_source.to_string(),
+                    "pic".to_string(),
+                    None,
+                    music_info.clone(),
+                )
+                .await
             {
                 if let Some(u) = val.as_str().filter(|s| s.starts_with("http://") || s.starts_with("https://")) {
                     return Some(u.to_string());
@@ -2913,6 +3446,112 @@ send(EVENT_NAMES.inited, {{
         assert!(ekey.is_empty());
 
         server.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn lx_sandbox_supports_concurrent_multi_source_race_and_due_time_timers() {
+        // 慢速上游：睡眠 3 秒（若串行阻塞则会拖慢快源，若 25s 超时定时器先触发则会误报错）
+        let slow_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let slow_addr = slow_listener.local_addr().unwrap();
+        slow_listener.set_nonblocking(true).unwrap();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if let Ok((mut s, _)) = slow_listener.accept() {
+                    std::thread::sleep(Duration::from_secs(3));
+                    let _ = s.write_all(b"HTTP/1.1 500 Error\r\nContent-Length: 0\r\n\r\n");
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+
+        // 快速上游：立即返回无损直链
+        let fast_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let fast_addr = fast_listener.local_addr().unwrap();
+        fast_listener.set_nonblocking(true).unwrap();
+        let fast_srv = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut s = loop {
+                match fast_listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            };
+            s.set_nonblocking(false).unwrap();
+            let mut buf = [0u8; 512];
+            let _ = s.read(&mut buf);
+            let body = r#"{"url":"https://cdn.example.org/fast_winner.flac"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = s.write_all(resp.as_bytes());
+        });
+
+        // 模拟 juhe.js 聚合源模式：先注册 25000ms 超时定时器，再并发发起慢源+快源竞速，且初始化时注册 600s 后台轮询定时器
+        let script = format!(
+            r#"/**
+ * @name 多源并发竞速测试源
+ * @version 2.0.0
+ */
+const {{ EVENT_NAMES, request, on, send }} = globalThis.lx;
+setTimeout(() => {{ request("http://{slow_addr}/poll", () => {{}}); }}, 600000);
+
+on(EVENT_NAMES.request, ({{ source, action }}) => {{
+  return new Promise((resolve, reject) => {{
+    let settled = false;
+    const timer = setTimeout(() => {{
+      if (!settled) {{ settled = true; reject(new Error("聚合取链超时(25s)")); }}
+    }}, 25000);
+
+    const endpoints = ["http://{slow_addr}/slow", "http://{fast_addr}/fast"];
+    let failures = 0;
+    for (const ep of endpoints) {{
+      request(ep, {{ timeout: 8000 }}, (err, resp) => {{
+        if (!err && resp && resp.body && resp.body.url) {{
+          if (!settled) {{
+            settled = true;
+            clearTimeout(timer);
+            resolve(resp.body.url);
+          }}
+        }} else {{
+          failures++;
+          if (failures >= endpoints.length && !settled) {{
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error("all failed"));
+          }}
+        }}
+      }});
+    }}
+  }});
+}});
+
+send(EVENT_NAMES.inited, {{
+  status: true,
+  sources: {{ kw: {{ name: "酷我", type: "music", actions: ["musicUrl"], qualitys: ["flac"] }} }}
+}});
+"#
+        );
+
+        let dir = std::env::temp_dir().join(format!("hm-lx-race-{:x}", rand::random::<u64>()));
+        let store = CustomSourceStore::load(&dir, reqwest::Client::new());
+        let entry = store.import_lx_script(script, None, None, None).await.unwrap();
+        let t0 = Instant::now();
+        let (url, _) = store
+            .resolve_with_single_source(&entry, Platform::Kuwo, "228908", "2000.flac", None)
+            .await
+            .unwrap();
+        assert_eq!(url, "https://cdn.example.org/fast_winner.flac");
+        assert!(t0.elapsed() < Duration::from_secs(2), "竞速耗时过长: {:?}", t0.elapsed());
+
+        fast_srv.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

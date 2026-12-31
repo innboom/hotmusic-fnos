@@ -5601,8 +5601,8 @@ function switchLxImportMode(mode) {
 
 function handlePickedJsFile(file) {
   if (!file) return;
-  if (file.size > 2 * 1024 * 1024) {
-    showToast("脚本文件不能超过 2 MB");
+  if (file.size > 4 * 1024 * 1024) {
+    showToast("脚本文件不能超过 4 MB");
     return;
   }
   const reader = new FileReader();
