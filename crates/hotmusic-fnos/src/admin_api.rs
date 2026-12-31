@@ -829,84 +829,110 @@ async fn handle_test_custom_source(
         .filter(|s| !s.is_empty())
         .unwrap_or("晴天 周杰伦");
 
-    let cap = if !requested_plat.is_empty() {
+    let candidate_caps: Vec<_> = if !requested_plat.is_empty() {
         source
             .capabilities
             .iter()
-            .find(|c| c.platform == requested_plat)
+            .filter(|c| c.platform == requested_plat)
+            .collect()
     } else {
-        // 优先挑选免登录最有代表性的平台测试
-        ["qqmusic", "netease", "kuwo", "kugou", "migu"]
-            .into_iter()
-            .find_map(|p| source.capabilities.iter().find(|c| c.platform == p))
-            .or_else(|| source.capabilities.first())
+        // 按代表性与稳定性依次轮询该音源声明支持的全部平台：单平台搜索波动或偶发限流时自动切下一平台验证
+        let mut ordered = Vec::new();
+        for p in ["qqmusic", "kuwo", "netease", "kugou", "migu"] {
+            if let Some(c) = source
+                .capabilities
+                .iter()
+                .find(|c| c.platform == p && c.actions.iter().any(|a| a == "musicUrl"))
+            {
+                ordered.push(c);
+            }
+        }
+        if ordered.is_empty() {
+            ordered.extend(source.capabilities.iter());
+        }
+        ordered
     };
-    let Some(cap) = cap else {
+    if candidate_caps.is_empty() {
         return json_error(StatusCode::BAD_REQUEST, "该音源未配置可测试的平台");
-    };
-
-    let Ok(plat_enum) = cap.platform.parse::<hotdownloader_core::platforms::Platform>() else {
-        return json_error(StatusCode::BAD_REQUEST, "不支持的测试平台");
-    };
-
-    // 搜索一首真实候选歌曲进行端到端取链测试（临时不依赖该音源是否已开启全局勾选）
-    let win = match runtime
-        .search_single_platform_raw(&cap.platform, keyword, 5)
-        .await
-    {
-        Ok(tracks) if !tracks.is_empty() => tracks,
-        Ok(_) => return json_error(StatusCode::BAD_REQUEST, "测试搜索未返回候选曲目，请换个关键词重试"),
-        Err(e) => return json_error(StatusCode::BAD_REQUEST, &format!("测试搜索失败: {e}")),
-    };
+    }
 
     let quality_pref = ["hires", "flac", "320kmp3", "128kmp3", "臻品母带", "超清母带"];
-    let mut last_err = String::new();
-    for track in win.iter().take(3) {
-        let mut candidate_items: Vec<_> = quality_pref
-            .iter()
-            .filter(|&&q| cap.mapped_qualities.iter().any(|mq| mq == q))
-            .filter_map(|&q| track.qualities.iter().find(|item| item.quality == q))
-            .collect();
-        if candidate_items.is_empty() {
-            if let Some(first) = track.qualities.first() {
-                candidate_items.push(first);
+    let mut plat_errors = Vec::new();
+
+    for cap in candidate_caps {
+        let Ok(plat_enum) = cap.platform.parse::<hotdownloader_core::platforms::Platform>() else {
+            continue;
+        };
+
+        // 搜索一首真实候选歌曲进行端到端取链测试（临时不依赖该音源是否已开启全局勾选）
+        let win = match runtime
+            .search_single_platform_raw(&cap.platform, keyword, 5)
+            .await
+        {
+            Ok(tracks) if !tracks.is_empty() => tracks,
+            Ok(_) => {
+                plat_errors.push(format!("{}: 测试搜索未返回候选曲目", cap.platform));
+                continue;
+            }
+            Err(e) => {
+                plat_errors.push(format!("{}: 搜索失败 ({e})", cap.platform));
+                continue;
+            }
+        };
+
+        let mut last_plat_err = String::new();
+        for track in win.iter().take(2) {
+            let mut candidate_items: Vec<_> = quality_pref
+                .iter()
+                .filter(|&&q| cap.mapped_qualities.iter().any(|mq| mq == q))
+                .filter_map(|&q| track.qualities.iter().find(|item| item.quality == q))
+                .collect();
+            if candidate_items.is_empty() {
+                if let Some(first) = track.qualities.first() {
+                    candidate_items.push(first);
+                }
+            }
+            for q_item in candidate_items {
+                let started = Instant::now();
+                match runtime
+                    .custom_sources
+                    .resolve_with_single_source(
+                        &source,
+                        plat_enum,
+                        &track.song_mid,
+                        &q_item.filename,
+                        Some(track),
+                    )
+                    .await
+                {
+                    Ok((url, ekey)) => {
+                        let host_preview = reqwest::Url::parse(&url)
+                            .ok()
+                            .and_then(|u| u.host_str().map(str::to_string))
+                            .unwrap_or_default();
+                        return json_ok(json!({
+                            "ok": true,
+                            "platform": cap.platform,
+                            "song": format!("{} - {}", track.title, track.artist),
+                            "quality": q_item.quality,
+                            "host": host_preview,
+                            "url": url,
+                            "hasEkey": !ekey.is_empty(),
+                            "elapsedMs": started.elapsed().as_millis() as u64,
+                        }));
+                    }
+                    Err(e) => {
+                        last_plat_err = e;
+                    }
+                }
             }
         }
-        for q_item in candidate_items {
-            let started = Instant::now();
-            match runtime
-                .custom_sources
-                .resolve_with_single_source(
-                    &source,
-                    plat_enum,
-                    &track.song_mid,
-                    &q_item.filename,
-                    Some(track),
-                )
-                .await
-            {
-                Ok((url, ekey)) => {
-                    let host_preview = reqwest::Url::parse(&url)
-                        .ok()
-                        .and_then(|u| u.host_str().map(str::to_string))
-                        .unwrap_or_default();
-                    return json_ok(json!({
-                        "ok": true,
-                        "platform": cap.platform,
-                        "song": format!("{} - {}", track.title, track.artist),
-                        "quality": q_item.quality,
-                        "host": host_preview,
-                        "url": url,
-                        "hasEkey": !ekey.is_empty(),
-                        "elapsedMs": started.elapsed().as_millis() as u64,
-                    }));
-                }
-                Err(e) => {
-                    last_err = e;
-                }
-            }
+        if !last_plat_err.is_empty() {
+            plat_errors.push(format!("{}: {last_plat_err}", cap.platform));
         }
     }
+
+    let last_err = plat_errors.join("；");
 
     json_error(
         StatusCode::BAD_REQUEST,

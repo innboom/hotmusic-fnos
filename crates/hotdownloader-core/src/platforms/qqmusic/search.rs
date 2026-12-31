@@ -17,10 +17,121 @@
 mod songs;
 pub use songs::search_songs;
 
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use rand::Rng;
 use serde_json::{json, Value};
 
 use crate::platforms::{get_guid, CLIENT};
+
+/// 纯 Rust 标准 SHA-1 摘要（用于生成 QQ 音乐 `musics.fcg?sign=zzc...` 请求签名，免引入额外依赖）。
+fn sha1_digest(data: &[u8]) -> [u8; 20] {
+    let mut h0: u32 = 0x6745_2301;
+    let mut h1: u32 = 0xEFCD_AB89;
+    let mut h2: u32 = 0x98BA_DCFE;
+    let mut h3: u32 = 0x1032_5476;
+    let mut h4: u32 = 0xC3D2_E1F0;
+
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(((data.len() + 9 + 63) / 64) * 64);
+    msg.extend_from_slice(data);
+    msg.push(0x80);
+    while (msg.len() % 64) != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 80];
+        for i in 0..16 {
+            w[i] = u32::from_be_bytes([
+                chunk[i * 4],
+                chunk[i * 4 + 1],
+                chunk[i * 4 + 2],
+                chunk[i * 4 + 3],
+            ]);
+        }
+        for i in 16..80 {
+            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
+        }
+
+        let (mut a, mut b, mut c, mut d, mut e) = (h0, h1, h2, h3, h4);
+        for (i, &wi) in w.iter().enumerate() {
+            let (f, k) = match i {
+                0..=19 => ((b & c) | ((!b) & d), 0x5A82_7999),
+                20..=39 => (b ^ c ^ d, 0x6ED9_EBA1),
+                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1B_BCDC),
+                _ => (b ^ c ^ d, 0xCA62_C1D6),
+            };
+            let temp = a
+                .rotate_left(5)
+                .wrapping_add(f)
+                .wrapping_add(e)
+                .wrapping_add(k)
+                .wrapping_add(wi);
+            e = d;
+            d = c;
+            c = b.rotate_left(30);
+            b = a;
+            a = temp;
+        }
+        h0 = h0.wrapping_add(a);
+        h1 = h1.wrapping_add(b);
+        h2 = h2.wrapping_add(c);
+        h3 = h3.wrapping_add(d);
+        h4 = h4.wrapping_add(e);
+    }
+
+    let mut out = [0u8; 20];
+    out[0..4].copy_from_slice(&h0.to_be_bytes());
+    out[4..8].copy_from_slice(&h1.to_be_bytes());
+    out[8..12].copy_from_slice(&h2.to_be_bytes());
+    out[12..16].copy_from_slice(&h3.to_be_bytes());
+    out[16..20].copy_from_slice(&h4.to_be_bytes());
+    out
+}
+
+/// 生成 QQ 音乐 `musics.fcg` 请求所需的 `zzc` 签名，避免免登录状态下访问无签名 `musicu.fcg` 触发 `req.code=2001` 风控。
+pub(crate) fn zzc_sign(text: &str) -> String {
+    const PART_1_INDEXES: [usize; 8] = [23, 14, 6, 36, 16, 40, 7, 19];
+    const PART_2_INDEXES: [usize; 8] = [16, 1, 32, 12, 19, 27, 8, 5];
+    const SCRAMBLE_VALUES: [u8; 20] = [
+        89, 39, 179, 150, 218, 82, 58, 252, 177, 52, 186, 123, 120, 64, 242, 133, 143, 161, 121,
+        179,
+    ];
+
+    let digest = sha1_digest(text.as_bytes());
+    let mut hex = String::with_capacity(40);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    let hex_bytes = hex.as_bytes();
+
+    let mut part1 = String::with_capacity(8);
+    for &idx in &PART_1_INDEXES {
+        if idx < hex_bytes.len() {
+            part1.push(hex_bytes[idx] as char);
+        }
+    }
+    let mut part2 = String::with_capacity(8);
+    for &idx in &PART_2_INDEXES {
+        if idx < hex_bytes.len() {
+            part2.push(hex_bytes[idx] as char);
+        }
+    }
+
+    let mut scrambled = [0u8; 20];
+    for i in 0..20 {
+        scrambled[i] = SCRAMBLE_VALUES[i] ^ digest[i];
+    }
+    let b64_part: String = B64
+        .encode(scrambled)
+        .chars()
+        .filter(|c| !matches!(c, '\\' | '/' | '+' | '='))
+        .collect();
+
+    format!("zzc{part1}{b64_part}{part2}").to_ascii_lowercase()
+}
 
 /// 生成单次搜索请求使用的 `searchid`。
 ///
@@ -148,6 +259,7 @@ async fn search_request(
                 "num_per_page": limit,
                 // 每次搜索动态生成，模拟客户端行为
                 "searchid": get_search_id(),
+                "remoteplace": "txt.newclient.top",
                 // 以下为客户端固定参数，含义与搜索过滤/高亮/分组有关
                 "highlight": 0,
                 "nqc_flag": 0,
@@ -167,15 +279,51 @@ async fn search_request(
 }
 
 async fn musicu_request(body: &Value) -> Result<Value, SearchError> {
-    let data = request_json(
-        CLIENT
-            .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
-            .header("Referer", "https://y.qq.com")
-            .json(body),
-    )
-    .await?;
-    check_code(&data["code"], "code")?;
-    Ok(data)
+    let body_str = serde_json::to_string(body)
+        .map_err(|e| SearchError::Failed(format!("序列化搜索请求失败: {e}")))?;
+    let sign = zzc_sign(&body_str);
+
+    // 优先走带 zzc 签名的 musics.fcg 主备高可用网关（解决未签名 musicu.fcg 免登录报 req.code=2001 风控）
+    let endpoints = [
+        format!("https://u.y.qq.com/cgi-bin/musics.fcg?sign={sign}"),
+        format!("https://u6.y.qq.com/cgi-bin/musics.fcg?sign={sign}"),
+    ];
+
+    let mut last_err = None;
+    for url in endpoints {
+        let res = request_json(
+            CLIENT
+                .post(&url)
+                .header("User-Agent", "QQMusic 14090508(android 12)")
+                .header("Referer", "https://y.qq.com")
+                .header("Content-Type", "application/json")
+                .body(body_str.clone()),
+        )
+        .await;
+
+        match res {
+            Ok(data) => {
+                check_code(&data["code"], "code")?;
+                // 若主节点子请求仍返回风控码，继续尝试备用网关 u6.y.qq.com
+                if matches!(
+                    data["req"]["code"].as_i64(),
+                    Some(2001 | 429)
+                ) {
+                    last_err = Some(SearchError::RateLimited(format!(
+                        "req.code={}",
+                        data["req"]["code"]
+                    )));
+                    continue;
+                }
+                return Ok(data);
+            }
+            Err(e) => {
+                last_err = Some(e);
+            }
+        }
+    }
+
+    Err(last_err.unwrap_or_else(|| SearchError::Failed("QQ 音乐搜索网关不可达".into())))
 }
 
 async fn request_json(request: reqwest::RequestBuilder) -> Result<Value, SearchError> {
