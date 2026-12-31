@@ -43,6 +43,7 @@ pub fn platform_cn_name(platform: &str) -> &'static str {
         "qqmusic" => "QQ音乐",
         "kugou" => "酷狗",
         "kuwo" => "酷我",
+        "migu" => "咪咕",
         _ => "精选",
     }
 }

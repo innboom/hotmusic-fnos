@@ -1074,3 +1074,330 @@ async fn runtime_recovers_from_corrupted_json_and_serves_gateway_root_without_50
 
     let _ = std::fs::remove_dir_all(tmp_root);
 }
+
+#[tokio::test]
+async fn lx_custom_sources_and_http_api_unlock_platforms_and_downgrade_download() {
+    let tmp_root =
+        std::env::temp_dir().join(format!("hotmusic_fnos_lx_e2e_{:x}", rand::random::<u64>()));
+    let data_dir = tmp_root.join("data");
+    let save_dir = tmp_root.join("downloads");
+    std::fs::create_dir_all(&save_dir).unwrap();
+
+    // 1. 启动本地模拟音频 CDN 与洛雪/第三方 HTTP 解析后端服务
+    let mock_lx_server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mock_lx_addr = mock_lx_server.local_addr().unwrap().to_string();
+    let mock_lx_addr_bg = mock_lx_addr.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = mock_lx_server.accept().await else {
+                break;
+            };
+            let addr_inner = mock_lx_addr_bg.clone();
+            tokio::spawn(async move {
+                let svc = service_fn(move |req: Request<hyper::body::Incoming>| {
+                    let addr_i = addr_inner.clone();
+                    async move {
+                        let p = req.uri().path().to_string();
+                        if p == "/resolve" {
+                            let body = json!({
+                                "code": 0,
+                                "url": format!("http://{addr_i}/audio/resolved_24bit.flac")
+                            });
+                            return Ok::<_, Infallible>(
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .header("content-type", "application/json")
+                                    .body(Full::new(Bytes::from(serde_json::to_vec(&body).unwrap())))
+                                    .unwrap(),
+                            );
+                        }
+                        if p.starts_with("/http-url/") {
+                            let key_ok = req
+                                .headers()
+                                .get("x-request-key")
+                                .and_then(|v| v.to_str().ok())
+                                == Some("my-secret");
+                            if !key_ok {
+                                return Ok::<_, Infallible>(
+                                    Response::builder()
+                                        .status(StatusCode::FORBIDDEN)
+                                        .body(Full::new(Bytes::from_static(b"bad key")))
+                                        .unwrap(),
+                                );
+                            }
+                            let body = json!({
+                                "data": { "url": format!("http://{addr_i}/audio/http_migu.flac") }
+                            });
+                            return Ok::<_, Infallible>(
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .header("content-type", "application/json")
+                                    .body(Full::new(Bytes::from(serde_json::to_vec(&body).unwrap())))
+                                    .unwrap(),
+                            );
+                        }
+                        let payload = b"FAKE_LOSSLESS_FLAC_PAYLOAD_BYTES".to_vec();
+                        Ok::<_, Infallible>(
+                            Response::builder()
+                                .status(StatusCode::OK)
+                                .header("content-type", "audio/flac")
+                                .header("content-length", payload.len().to_string())
+                                .body(Full::new(Bytes::from(payload)))
+                                .unwrap(),
+                        )
+                    }
+                });
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(s), svc)
+                    .await;
+            });
+        }
+    });
+
+    // 2. 启动 AppRuntime 并注入离线搜索测试桩（覆盖 qqmusic 与 migu，含臻品母带 -> hires 降级候选）
+    let upstream = Arc::new(UpstreamClient::new(None));
+    let runtime = AppRuntime::start(data_dir.clone(), upstream).unwrap();
+
+    struct CustomSearchStub;
+    impl OnlineSearchBackend for CustomSearchStub {
+        fn search_page(
+            &self,
+            platform: String,
+            _separator: String,
+            keyword: String,
+            _page: u32,
+            _limit: u32,
+            _netease_cookie: String,
+        ) -> BoxFuture<'static, Result<RawPlatformSearchPage, String>> {
+            Box::pin(async move {
+                let song = match platform.as_str() {
+                    "qqmusic" => json!({
+                        "id": 102065756,
+                        "mid": "0039MnYb0qxYhV",
+                        "mediaMid": "0039MnYb0qxYhV",
+                        "title": format!("晴天 ({keyword})"),
+                        "artist": "周杰伦",
+                        "album": "叶惠美",
+                        "duration": 269,
+                        "coverUrl": "",
+                        "qualities": [
+                            { "quality": "臻品母带", "filename": "AIM00039MnYb0qxYhV.mflac", "size": 120_000_000 },
+                            { "quality": "hires", "filename": "RSM10039MnYb0qxYhV.mflac", "size": 58_000_000 },
+                            { "quality": "flac", "filename": "F0M00039MnYb0qxYhV.mflac", "size": 28_000_000 },
+                            { "quality": "320kmp3", "filename": "M8000039MnYb0qxYhV.mp3", "size": 10_000_000 }
+                        ]
+                    }),
+                    "migu" => json!({
+                        "id": 1009012345,
+                        "mid": "60054701923",
+                        "mediaMid": "1009012345",
+                        "title": format!("七里香 ({keyword})"),
+                        "artist": "周杰伦",
+                        "album": "七里香",
+                        "duration": 299,
+                        "coverUrl": "",
+                        "qualities": [
+                            { "quality": "hires", "filename": "60054701923_1009012345_hires.flac", "size": 61_000_000 },
+                            { "quality": "flac", "filename": "60054701923_1009012345_flac.flac", "size": 31_000_000 }
+                        ]
+                    }),
+                    _ => return Ok(RawPlatformSearchPage { songs: vec![], has_more: false, total: Some(0) }),
+                };
+                Ok(RawPlatformSearchPage {
+                    songs: vec![song],
+                    has_more: false,
+                    total: Some(1),
+                })
+            })
+        }
+    }
+    runtime.set_search_backend(Arc::new(CustomSearchStub));
+
+    let admin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin_addr = admin_listener.local_addr().unwrap().to_string();
+    let rt_a = runtime.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = admin_listener.accept().await else {
+                break;
+            };
+            let rt_c = rt_a.clone();
+            tokio::spawn(async move {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(
+                        TokioIo::new(s),
+                        service_fn(move |r| handle_admin_request(r, rt_c.clone())),
+                    )
+                    .await;
+            });
+        }
+    });
+
+    // 3. 导入前未登录 QQ / 咪咕时，尝试勾选 qqmusic / migu 应被拦截
+    let mut cfg = runtime.env.get();
+    cfg.save_dir = save_dir.to_string_lossy().to_string();
+    cfg.write_metadata = false; // 测试使用合成字节流，跳过音频帧元数据解析
+    cfg.clear_after_download = false;
+    cfg.enabled_platforms = vec!["kuwo".into(), "qqmusic".into(), "migu".into()];
+    assert!(runtime.update_settings(cfg.clone()).is_err());
+
+    // 4. 通过管理接口导入洛雪 .js 自定义音源（支持 tx，最高 flac24bit）
+
+    let lx_script = format!(
+        r#"/**
+ * @name 飞牛测试洛雪源
+ * @version 1.2.0
+ * @author FnTest
+ */
+const {{ EVENT_NAMES, on, send, request }} = globalThis.lx;
+on(EVENT_NAMES.request, ({{ source, action, info }}) => {{
+  if (action !== 'musicUrl') return Promise.reject(new Error('unsupported'));
+  return new Promise((resolve, reject) => {{
+    request('http://{mock_lx_addr}/resolve?src=' + source + '&mid=' + info.musicInfo.songmid + '&q=' + info.type, (err, resp) => {{
+      if (err) return reject(err);
+      resolve(resp.body.url);
+    }});
+  }});
+}});
+send(EVENT_NAMES.inited, {{
+  status: true,
+  sources: {{
+    tx: {{ name: 'QQ音乐', type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k', 'flac', 'flac24bit'] }}
+  }}
+}});
+"#
+    );
+
+    let (st_imp, imp_res) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/custom-sources/import-lx",
+        Some(json!({ "script": lx_script })),
+        None,
+    )
+    .await;
+    assert_eq!(st_imp, StatusCode::OK, "import response: {imp_res}");
+    let lx_id = imp_res["source"]["id"].as_str().unwrap().to_string();
+    assert!(imp_res["supportedPlatforms"]["qqmusic"].is_array());
+
+    // 5. 再添加一个第三方 HTTP API 音源解锁咪咕 (migu)
+    let (st_http, http_res) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/custom-sources/upsert-http",
+        Some(json!({
+            "name": "自建咪咕解析接口",
+            "urlTemplate": format!("http://{mock_lx_addr}/http-url/{{lx_source}}/{{copyright_id}}/{{lx_quality}}"),
+            "method": "GET",
+            "headers": { "X-Request-Key": "my-secret" },
+            "platforms": ["migu"],
+            "qualities": ["hires", "flac", "320kmp3"]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st_http, StatusCode::OK, "http source response: {http_res}");
+    let http_id = http_res["source"]["id"].as_str().unwrap().to_string();
+    assert!(http_res["supportedPlatforms"]["migu"].is_array());
+
+    // 6. 验证两个自定义音源的一键「测速验证」接口均通过
+    for sid in [&lx_id, &http_id] {
+        let (st_test, test_res) = send_http(
+            &admin_addr,
+            Method::POST,
+            &format!("/app/hotmusic-fnos/api/custom-sources/{sid}/test"),
+            Some(json!({ "keyword": "周杰伦" })),
+            None,
+        )
+        .await;
+        assert_eq!(st_test, StatusCode::OK, "test source {sid} failed: {test_res}");
+        assert_eq!(test_res["quality"], "hires");
+    }
+
+    // 7. 现在免登录勾选启用 qqmusic + migu 应成功保存，并可在管理端聚合搜索到两家曲目
+    cfg.enabled_platforms = vec!["qqmusic".into(), "migu".into()];
+    let (st_cfg, cfg_res) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(serde_json::to_value(&cfg).unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(st_cfg, StatusCode::OK, "save settings failed: {cfg_res}");
+
+    let (st_srch, srch_res) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/test/search",
+        Some(json!({ "keyword": "测试无损", "page": 1, "pageSize": 20 })),
+        None,
+    )
+    .await;
+    assert_eq!(st_srch, StatusCode::OK);
+    let tracks = srch_res["tracks"].as_array().unwrap();
+    assert_eq!(tracks.len(), 2);
+
+    // 8. 验证首选音质「臻品母带」下载未登录 QQ 音乐歌曲时：
+    //    洛雪源不支持母带档 -> 自动降级到 hires (flac24bit) -> 通过洛雪源下载落盘为 .flac！
+    let qq_guid = tracks
+        .iter()
+        .find(|t| t["platform"] == "qqmusic")
+        .and_then(|t| t["guid"].as_str())
+        .unwrap();
+    let (st_save, save_res) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/test/save",
+        Some(json!({ "guid": qq_guid })),
+        None,
+    )
+    .await;
+    assert_eq!(st_save, StatusCode::OK, "save failed: {save_res}");
+    let task_id = save_res["task"]["id"].as_str().unwrap().to_string();
+
+    let mut finished_task = None;
+    for _ in 0..60 {
+        if let Some(t) = runtime.tasks.get(&task_id) {
+            if matches!(
+                t.status,
+                hotdownloader_core::task::contract::TaskStatus::Completed
+                    | hotdownloader_core::task::contract::TaskStatus::Error
+            ) {
+                finished_task = Some(t);
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let done = finished_task.expect("下载任务应在超时前完成");
+    assert_eq!(
+        done.status,
+        hotdownloader_core::task::contract::TaskStatus::Completed,
+        "error: {:?}",
+        done.error_msg
+    );
+    assert_eq!(done.quality, "hires", "应从臻品母带自动降级到洛雪支持的 hires (flac24bit)");
+    let final_file = done.file_path.as_deref().unwrap();
+    assert!(final_file.ends_with(".flac"));
+    assert_eq!(
+        std::fs::read(final_file).unwrap(),
+        b"FAKE_LOSSLESS_FLAC_PAYLOAD_BYTES"
+    );
+
+    // 9. 移除两个自定义音源后，未登录的 qqmusic / migu 应自动回退至默认免登录 kuwo
+    for sid in [&lx_id, &http_id] {
+        let (st_del, _) = send_http(
+            &admin_addr,
+            Method::POST,
+            &format!("/app/hotmusic-fnos/api/custom-sources/{sid}/remove"),
+            Some(json!({})),
+            None,
+        )
+        .await;
+        assert_eq!(st_del, StatusCode::OK);
+    }
+    assert_eq!(runtime.env.get().enabled_platforms, vec!["kuwo".to_string()]);
+
+    let _ = std::fs::remove_dir_all(tmp_root);
+}

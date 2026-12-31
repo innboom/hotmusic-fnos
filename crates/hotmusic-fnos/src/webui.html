@@ -103,6 +103,87 @@
     letter-spacing: -0.02em;
     color: var(--ink);
     line-height: 1.2;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ver-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 99px;
+    border: 1px solid var(--line);
+    background: #ffffff;
+    color: var(--ink-3);
+    font-size: 11px;
+    font-weight: 600;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .ver-pill:hover {
+    color: var(--ink);
+    border-color: #cbd5e1;
+  }
+  .ver-pill.has-update {
+    background: var(--blue-soft);
+    border-color: #bfdbfe;
+    color: var(--blue);
+  }
+  .sidebar-action.has-update {
+    background: var(--blue-soft);
+    border-color: #bfdbfe;
+    color: var(--blue);
+    font-weight: 600;
+  }
+  .sidebar-action.has-update:hover {
+    background: #dbeafe;
+    border-color: #93c5fd;
+  }
+  .update-banner {
+    max-width: 900px;
+    margin: 0 auto 20px;
+    padding: 12px 16px;
+    border-radius: var(--radius-lg);
+    background: var(--blue-soft);
+    border: 1px solid var(--blue-border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    box-shadow: var(--shadow-xs);
+    animation: fadeSlideIn 0.18s ease-out;
+  }
+  .update-banner-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 13px;
+    color: #1e3a8a;
+  }
+  .update-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--blue);
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+    flex-shrink: 0;
+  }
+  .release-notes-box {
+    background: var(--bg-rail);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    padding: 12px 14px;
+    max-height: 240px;
+    overflow-y: auto;
+    font-size: 12.5px;
+    line-height: 1.6;
+    color: var(--ink-2);
+    white-space: pre-wrap;
+    word-break: break-word;
+    margin: 10px 0 12px;
   }
   .brand-status {
     display: flex;
@@ -554,6 +635,130 @@
   .plat-netease { background: #fee2e2; color: #b91c1c; }
   .plat-qqmusic { background: #dcfce7; color: #15803d; }
   .plat-kugou { background: #dbeafe; color: #1d4ed8; }
+  .plat-migu { background: #fce7f3; color: #be185d; }
+
+  /* Custom Sources Cards & Dropzone */
+  .cs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .cs-card {
+    border: 1px solid var(--line);
+    border-radius: var(--radius-lg);
+    background: #ffffff;
+    padding: 16px 18px;
+    box-shadow: var(--shadow-sm);
+    transition: border-color 0.15s ease, opacity 0.15s ease;
+  }
+  .cs-card:hover { border-color: #cbd5e1; }
+  .cs-card.is-disabled {
+    opacity: 0.62;
+    background: #fafbfc;
+  }
+  .cs-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .cs-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .cs-name {
+    font-size: 14.5px;
+    font-weight: 620;
+    color: var(--ink);
+  }
+  .cs-meta {
+    font-size: 12px;
+    color: var(--ink-3);
+    margin-top: 4px;
+    word-break: break-all;
+  }
+  .cs-caps {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 11px;
+  }
+  .cs-cap-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 8px;
+    background: var(--bg-rail);
+    border: 1px solid var(--line);
+    font-size: 12px;
+    color: var(--ink-2);
+  }
+  .cs-cap-pill strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .cs-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .cs-test-banner {
+    margin-top: 10px;
+    padding: 8px 11px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.45;
+    word-break: break-all;
+  }
+  .cs-test-banner.ok {
+    background: var(--green-soft);
+    color: var(--green);
+    border: 1px solid #a7f3d0;
+  }
+  .cs-test-banner.err {
+    background: var(--red-soft);
+    color: var(--red);
+    border: 1px solid #fecaca;
+  }
+  .file-dropzone {
+    border: 1.5px dashed #cbd5e1;
+    border-radius: var(--radius-md);
+    padding: 22px 16px;
+    text-align: center;
+    background: var(--bg-rail);
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  .file-dropzone:hover, .file-dropzone.dragover {
+    border-color: var(--ink);
+    background: #f1f5f9;
+  }
+  .check-pill-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .check-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: #ffffff;
+    font-size: 12.5px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .check-pill input {
+    margin: 0;
+    accent-color: var(--ink);
+  }
 
   /* Auth List */
   .auth-list {
@@ -993,6 +1198,7 @@
   .dot-netease { background: #ef4444; }
   .dot-qqmusic { background: #22c55e; }
   .dot-kugou { background: #3b82f6; }
+  .dot-migu { background: #ec4899; }
 
   .progress-bar {
     width: 100%;
@@ -1412,7 +1618,10 @@
         </svg>
       </div>
       <div class="brand-info">
-        <div class="brand-title">HotMusic</div>
+        <div class="brand-title">
+          <span>HotMusic</span>
+          <button type="button" class="ver-pill" id="brandVersionPill" title="查看版本与检查 GitHub 更新" onclick="openUpdateModal()">v--</button>
+        </div>
         <div class="brand-status">
           <span id="statusDot" class="status-dot"></span>
           <span id="statusText">加载中...</span>
@@ -1435,6 +1644,14 @@
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
           </span>音源认证
         </span>
+      </button>
+      <button class="nav-btn" id="nav-custom" onclick="switchNav('custom')">
+        <span class="nav-btn-left">
+          <span class="nav-icon">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          </span>自定义音源
+        </span>
+        <span class="nav-count" id="navCustomCount">0</span>
       </button>
       <button class="nav-btn" id="nav-sources" onclick="switchNav('sources')">
         <span class="nav-btn-left">
@@ -1470,7 +1687,11 @@
       </button>
     </nav>
 
-    <div class="sidebar-footer">
+    <div class="sidebar-footer" style="display:flex;flex-direction:column;gap:7px;">
+      <button class="sidebar-action" id="sidebarUpdateBtn" onclick="openUpdateModal()">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><polyline points="5 12 12 5 19 12"/></svg>
+        <span id="sidebarUpdateText">检查版本更新</span>
+      </button>
       <button class="sidebar-action" onclick="triggerScan()">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
         扫描飞牛曲库
@@ -1480,6 +1701,18 @@
 
   <!-- 右侧主要功能区 -->
   <main class="main-area">
+
+    <!-- GitHub 新版本提醒横幅（检测到新版且未被忽略时显示） -->
+    <div class="update-banner hidden" id="topUpdateBanner">
+      <div class="update-banner-left">
+        <span class="update-dot"></span>
+        <span id="topUpdateBannerText">发现 GitHub 新版本可用</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button class="btn btn-sm btn-primary" type="button" onclick="openUpdateModal()">查看更新并下载 .fpk</button>
+        <button class="btn btn-sm" type="button" onclick="dismissCurrentUpdateBanner()">忽略此版</button>
+      </div>
+    </div>
 
     <!-- 1. 下载设置 -->
     <section class="panel" id="panel-download">
@@ -1734,6 +1967,52 @@
       </div>
     </section>
 
+    <!-- 2.5 自定义音源（洛雪 LX Music .js 脚本 & 第三方 HTTP 接口） -->
+    <section class="panel hidden" id="panel-custom">
+      <div class="panel-header">
+        <div>
+          <h1>自定义音源</h1>
+          <p>导入洛雪音乐（LX Music）自定义 <code>.js</code> 音源脚本或第三方 HTTP 解析接口，免登录解锁全平台无损曲库</p>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn" type="button" onclick="openHttpSourceModal()">+ 添加 HTTP 接口源</button>
+          <button class="btn btn-primary" type="button" onclick="openLxImportModal()">+ 导入洛雪 .js 音源</button>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-label">调用策略与平台覆盖</div>
+        <div class="card">
+          <div class="setting-row" style="padding-top:0;">
+            <div>
+              <div class="setting-title">原生直连与自定义音源调用优先级</div>
+              <div class="hint">
+                <strong>原生母带优先（推荐）</strong>：酷我及已登录会员平台优先走原生直连（支持本地解密臻品母带 / 超清母带），未登录平台或非会员试听受限时自动无缝切换自定义音源解析 Hi-Res / FLAC；<br/>
+                <strong>自定义音源优先</strong>：优先调用下方已启用的洛雪 / 第三方音源，不支持高阶母带档位或失败时自动回退原生接口。
+              </div>
+            </div>
+            <select id="customSourcePriority" style="width:auto;min-width:215px;" onchange="onChangeCustomSourcePriority()">
+              <option value="native_first">原生母带优先 · 自动互补（推荐）</option>
+              <option value="custom_first">自定义音源优先 · 原生兜底</option>
+            </select>
+          </div>
+
+          <div style="padding-top:13px;">
+            <div style="font-size:12.5px;font-weight:550;color:var(--ink-2);margin-bottom:8px;">当前自定义音源已覆盖的平台（导入后可在「音源配置」勾选参与搜索）：</div>
+            <div class="cs-caps" id="customPlatformCoverageBar" style="margin-top:0;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="section-block">
+        <div class="section-label">
+          <span>已导入音源（按从上到下优先级依次尝试）</span>
+          <span class="badge badge-muted" id="customSourcesSummaryBadge">共 0 个</span>
+        </div>
+        <div class="cs-list" id="customSourcesList"></div>
+      </div>
+    </section>
+
     <!-- 3. 音源配置 -->
     <section class="panel hidden" id="panel-sources">
       <div class="panel-header">
@@ -1972,6 +2251,158 @@
   </div>
 </div>
 
+<!-- 洛雪 (LX Music) .js 音源导入弹窗 -->
+<div class="modal-mask" id="lxImportModal" onclick="if(event.target===this)closeLxImportModal()">
+  <div class="modal" style="max-width:560px;">
+    <h3>导入洛雪（LX Music）自定义音源</h3>
+    <div class="segmented">
+      <button class="seg-btn active" id="lxTabFile" onclick="switchLxImportMode('file')">上传 .js 文件</button>
+      <button class="seg-btn" id="lxTabUrl" onclick="switchLxImportMode('url')">在线链接导入</button>
+      <button class="seg-btn" id="lxTabPaste" onclick="switchLxImportMode('paste')">粘贴脚本代码</button>
+    </div>
+
+    <div id="lxPaneFile">
+      <input type="file" id="lxFileInput" accept=".js,text/javascript,application/javascript" class="hidden" onchange="onLxFilePicked(event)" />
+      <div class="file-dropzone" id="lxDropzone" onclick="document.getElementById('lxFileInput').click()">
+        <div style="font-weight:600;color:var(--ink);margin-bottom:4px;" id="lxPickedFileTitle">点击选择或拖拽洛雪 .js 音源文件到此处</div>
+        <div class="hint" id="lxPickedFileHint">支持标准 LX Music Desktop / Mobile 自定义源脚本（UTF-8 编码，含 globalThis.lx / window.lx）</div>
+      </div>
+    </div>
+
+    <div id="lxPaneUrl" class="hidden">
+      <div class="field">
+        <label class="field-label">音源脚本直链 URL</label>
+        <input type="text" id="lxImportUrl" placeholder="https://example.com/lx-custom-source.js" />
+        <div class="hint">请填入可直接下载 <code>.js</code> 源码的 Raw 链接；导入后支持在列表内一键拉取更新</div>
+      </div>
+    </div>
+
+    <div id="lxPanePaste" class="hidden">
+      <div class="field">
+        <label class="field-label">洛雪 .js 脚本源码</label>
+        <textarea id="lxImportCode" rows="8" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;" placeholder="/**&#10; * @name 自定义音源&#10; * @version 1.0.0&#10; */&#10;const { EVENT_NAMES, on, send, request } = globalThis.lx; ..."></textarea>
+      </div>
+    </div>
+
+    <div class="field" style="margin-top:12px;">
+      <label class="field-label">自定义显示名称（选填，留空自动读取脚本 @name）</label>
+      <input type="text" id="lxOverrideName" placeholder="留空使用脚本头部 @name 名称" />
+    </div>
+
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+      <button class="btn" type="button" onclick="closeLxImportModal()">取消</button>
+      <button class="btn btn-primary" type="button" id="btnSubmitLxImport" onclick="submitLxImport()">验证并导入</button>
+    </div>
+  </div>
+</div>
+
+<!-- 第三方 HTTP API 音源添加 / 编辑弹窗 -->
+<div class="modal-mask" id="httpSourceModal" onclick="if(event.target===this)closeHttpSourceModal()">
+  <div class="modal" style="max-width:580px;overflow-y:auto;">
+    <h3 id="httpModalTitle">添加第三方 HTTP 接口音源</h3>
+    <div style="margin-bottom:12px;">
+      <span class="hint" style="display:block;margin-bottom:6px;">快捷填入常见接口模板：</span>
+      <div class="preset-group">
+        <button class="chip" type="button" onclick="applyHttpSourcePreset('lx_server')">洛雪 API Server (/url/{lx_source}/{songmid}/{lx_quality})</button>
+        <button class="chip" type="button" onclick="applyHttpSourcePreset('query_json')">通用查询接口 (?source={lx_source}&amp;id={songmid}&amp;br={lx_quality})</button>
+      </div>
+    </div>
+
+    <input type="hidden" id="httpSrcId" value="" />
+    <div class="field">
+      <label class="field-label">音源名称</label>
+      <input type="text" id="httpSrcName" placeholder="例如：自建 lx-music-api-server" />
+    </div>
+
+    <div class="field">
+      <label class="field-label">请求方法与接口 URL 模板</label>
+      <div class="input-row">
+        <select id="httpSrcMethod" style="width:105px;flex-shrink:0;">
+          <option value="GET">GET</option>
+          <option value="POST">POST</option>
+        </select>
+        <input type="text" id="httpSrcUrl" placeholder="https://api.example.com/url/{lx_source}/{songmid}/{lx_quality}" />
+      </div>
+      <div class="hint">
+        可用变量：<code>{lx_source}</code>(kw/tx/wy/kg/mg)、<code>{platform}</code>、<code>{songmid}</code>、<code>{id}</code>、<code>{hash}</code>(酷狗)、<code>{media_mid}</code>(QQ)、<code>{copyright_id}</code>(咪咕)、<code>{lx_quality}</code>(128k/320k/flac/flac24bit)、<code>{br}</code>(128/320/999/2000)
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="field-label">适用平台</label>
+      <div class="check-pill-group" id="httpPlatChecks">
+        <label class="check-pill"><input type="checkbox" value="kuwo" checked />酷我 (kw)</label>
+        <label class="check-pill"><input type="checkbox" value="qqmusic" checked />QQ音乐 (tx)</label>
+        <label class="check-pill"><input type="checkbox" value="netease" checked />网易云 (wy)</label>
+        <label class="check-pill"><input type="checkbox" value="kugou" checked />酷狗 (kg)</label>
+        <label class="check-pill"><input type="checkbox" value="migu" checked />咪咕 (mg)</label>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="field-label">支持音质档位</label>
+      <div class="check-pill-group" id="httpQualityChecks">
+        <label class="check-pill"><input type="checkbox" value="hires" checked />Hi-Res (flac24bit)</label>
+        <label class="check-pill"><input type="checkbox" value="flac" checked />FLAC 无损</label>
+        <label class="check-pill"><input type="checkbox" value="320kmp3" checked />320k MP3</label>
+        <label class="check-pill"><input type="checkbox" value="128kmp3" checked />128k MP3</label>
+        <label class="check-pill"><input type="checkbox" value="臻品母带" />臻品/超清母带</label>
+      </div>
+    </div>
+
+    <div class="field">
+      <label class="field-label">自定义请求头（选填，每行一个 <code>Header: Value</code>，如 <code>X-Request-Key: your_key</code>）</label>
+      <textarea id="httpSrcHeaders" rows="2" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;" placeholder="X-Request-Key: share-v2"></textarea>
+    </div>
+
+    <div class="field">
+      <label class="field-label">响应音频链接 JSON 字段路径（选填，留空自动识别 url / data.url / 302 重定向）</label>
+      <input type="text" id="httpSrcRespPath" placeholder="留空自动识别（如 data.url）" />
+    </div>
+
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+      <button class="btn" type="button" onclick="closeHttpSourceModal()">取消</button>
+      <button class="btn btn-primary" type="button" id="btnSubmitHttpSource" onclick="submitHttpSource()">保存接口音源</button>
+    </div>
+  </div>
+</div>
+
+<!-- 版本更新检测与 .fpk 下载弹窗 -->
+<div class="modal-mask" id="updateModal" onclick="if(event.target===this)closeUpdateModal()">
+  <div class="modal" style="max-width:540px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+      <h3 style="margin:0;">版本信息与 GitHub 更新</h3>
+      <button class="btn btn-sm" type="button" id="btnForceCheckUpdate" onclick="checkGithubUpdate(true, true)">重新检查</button>
+    </div>
+
+    <div class="card" style="padding:13px 15px;background:var(--bg-rail);box-shadow:none;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+        <div>
+          <div class="hint" style="margin-top:0;">当前已安装版本</div>
+          <div style="font-size:15px;font-weight:650;color:var(--ink);margin-top:2px;" id="updCurrentVerText">--</div>
+        </div>
+        <div style="text-align:right;">
+          <div class="hint" style="margin-top:0;">GitHub 最新版本</div>
+          <div style="font-size:15px;font-weight:650;margin-top:2px;" id="updLatestVerText">检测中...</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="updBodyArea" style="margin-top:12px;"></div>
+
+    <div class="hint" style="margin-top:8px;">
+      升级说明：下载对应架构的 <code>.fpk</code> 文件后，打开飞牛 NAS「应用中心 → 手动安装」直接上传覆盖安装即可，现有的保存目录、平台登录凭据与自定义音源均会自动保留。
+    </div>
+
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:16px;flex-wrap:wrap;">
+      <a class="btn btn-sm" id="updRepoLink" href="https://github.com/innboom/hotmusic-fnos/releases" target="_blank" rel="noopener noreferrer">打开 GitHub Releases</a>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;" id="updPrimaryActions">
+        <button class="btn" type="button" onclick="closeUpdateModal()">关闭</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script>
@@ -2058,10 +2489,11 @@ const AUDIO_EXTENSIONS_META = [
 const DEFAULT_QUALITY_ORDER = Object.keys(QUALITY_LABELS);
 
 const ALL_SOURCES = [
-  { id: "kuwo", short: "酷我", avatarClass: "plat-kuwo", name: "酷我音乐", defaultFree: true, desc: "默认免登录音源，支持臻品母带 / Hi-Res / 无损 FLAC" },
-  { id: "netease", short: "网易", avatarClass: "plat-netease", name: "网易云音乐", defaultFree: false, desc: "认证登录后可搜索并下载网易云超清母带 / 无损曲库" },
-  { id: "qqmusic", short: "QQ", avatarClass: "plat-qqmusic", name: "QQ 音乐", defaultFree: false, desc: "认证登录后可搜索并下载 QQ 音乐臻品母带 / 无损曲库" },
-  { id: "kugou", short: "酷狗", avatarClass: "plat-kugou", name: "酷狗音乐", defaultFree: false, desc: "认证登录后可搜索并下载酷狗音乐高解析 / 无损曲库" }
+  { id: "kuwo", short: "酷我", avatarClass: "plat-kuwo", name: "酷我音乐", defaultFree: true, hasOfficialLogin: false, desc: "默认免登录音源，原生支持臻品母带 / Hi-Res / 无损 FLAC 解密" },
+  { id: "netease", short: "网易", avatarClass: "plat-netease", name: "网易云音乐", defaultFree: false, hasOfficialLogin: true, desc: "支持官方认证登录（超清母带）或通过自定义音源免登录解析无损曲库" },
+  { id: "qqmusic", short: "QQ", avatarClass: "plat-qqmusic", name: "QQ 音乐", defaultFree: false, hasOfficialLogin: true, desc: "支持官方认证登录（臻品母带）或通过自定义音源免登录解析无损曲库" },
+  { id: "kugou", short: "酷狗", avatarClass: "plat-kugou", name: "酷狗音乐", defaultFree: false, hasOfficialLogin: true, desc: "支持官方认证登录或通过自定义音源免登录解析高解析 / 无损曲库" },
+  { id: "migu", short: "咪咕", avatarClass: "plat-migu", name: "咪咕音乐", defaultFree: false, hasOfficialLogin: false, desc: "导入支持咪咕 (mg) 的洛雪或第三方音源后即可免登录搜索与下载无损曲库" }
 ];
 
 const DAILY_PLATFORMS = [
@@ -2074,15 +2506,25 @@ const PLAT_NAMES = {
   kuwo: "酷我音乐",
   netease: "网易云音乐",
   qqmusic: "QQ 音乐",
-  kugou: "酷狗音乐"
+  kugou: "酷狗音乐",
+  migu: "咪咕音乐"
 };
 
 let currentNav = "download";
 let currentSettings = null;
 let detectedMusicDirs = [];
 let feiniuDownloadRecords = 0;
-let authState = { kuwo: true, netease: false, qqmusic: false, kugou: false };
+let authState = { kuwo: true, netease: false, qqmusic: false, kugou: false, migu: false };
 let authAccountLabel = { netease: "", qqmusic: "", kugou: "" };
+let customSources = [];
+let customSupportedPlatforms = {};
+let customSourceTestResults = {};
+let lxImportMode = "file";
+let lxPickedScriptContent = "";
+let lxPickedFileName = "";
+let currentUpdateInfo = null;
+let appVersion = "";
+let appPlatform = "x86";
 
 let currentLoginPlatform = "";
 let qrPollTimer = null;
@@ -2127,13 +2569,19 @@ async function api(path, opts = {}) {
   return data;
 }
 
+function isPlatformUnlocked(platId) {
+  return platId === "kuwo" || !!authState[platId] || Array.isArray(customSupportedPlatforms[platId]);
+}
+
 function switchNav(name) {
   currentNav = name;
-  ["download", "auth", "sources", "daily", "tasks", "search"].forEach(k => {
-    document.getElementById("nav-" + k).classList.toggle("active", k === name);
-    document.getElementById("panel-" + k).classList.toggle("hidden", k !== name);
+  ["download", "auth", "custom", "sources", "daily", "tasks", "search"].forEach(k => {
+    const navEl = document.getElementById("nav-" + k);
+    const panelEl = document.getElementById("panel-" + k);
+    if (navEl) navEl.classList.toggle("active", k === name);
+    if (panelEl) panelEl.classList.toggle("hidden", k !== name);
   });
-  if (name === "auth" || name === "sources" || name === "daily") {
+  if (name === "auth" || name === "custom" || name === "sources" || name === "daily") {
     refreshAuthAndSettings();
   }
   if (name === "daily") {
@@ -2146,16 +2594,20 @@ function switchNav(name) {
 
 async function loadInitial() {
   try {
-    const [st, loginData, cfg] = await Promise.all([
+    const [st, loginData, csData, cfg] = await Promise.all([
       api("/api/status"),
       api("/api/login/all").catch(() => ({})),
+      api("/api/custom-sources").catch(() => ({ sources: [], supportedPlatforms: {} })),
       api("/api/settings")
     ]);
     populateQualityOptions(st.qualities || Object.keys(QUALITY_LABELS));
     applyAuthData(loginData);
+    applyCustomSourcesData(csData);
     renderStatus(st);
     renderSettings(cfg.settings);
     loadTasks();
+    // 页面渲染完成后异步静默检测 GitHub 最新版本，绝不阻塞首屏打开速度
+    checkGithubUpdate(false, false);
     if (new URLSearchParams(window.location.search).get("pickDir") === "1") {
       openDirBrowser();
     }
@@ -2166,12 +2618,14 @@ async function loadInitial() {
 
 async function refreshAuthAndSettings() {
   try {
-    const [loginData, cfg, st] = await Promise.all([
+    const [loginData, csData, cfg, st] = await Promise.all([
       api("/api/login/all"),
+      api("/api/custom-sources").catch(() => ({ sources: [], supportedPlatforms: {} })),
       api("/api/settings"),
       api("/api/status")
     ]);
     applyAuthData(loginData);
+    applyCustomSourcesData(csData);
     renderStatus(st);
     renderSettings(cfg.settings);
   } catch (e) {}
@@ -2192,6 +2646,13 @@ function populateQualityOptions(list) {
 }
 
 function renderStatus(st) {
+  if (st.version) appVersion = st.version;
+  if (st.platform) appPlatform = st.platform;
+  if (st.update) {
+    currentUpdateInfo = st.update;
+  }
+  renderUpdateIndicators();
+
   const dot = document.getElementById("statusDot");
   const txt = document.getElementById("statusText");
   if (st.takeoverActive && st.upstreamConnected) {
@@ -2330,6 +2791,11 @@ function renderSettings(s) {
     }
     limitEl.value = limVal;
   }
+  const prioEl = document.getElementById("customSourcePriority");
+  if (prioEl) {
+    prioEl.value = s.customSourcePriority === "custom_first" ? "custom_first" : "native_first";
+  }
+  renderCustomSourcesPanel();
   renderSourceConfigList(s);
   renderDailySection(s);
   renderSearchFilterOptions(s);
@@ -2707,7 +3173,7 @@ function renderExcludedExtensionsUI() {
 function renderSourceConfigList(s) {
   const box = document.getElementById("sourceConfigList");
   box.innerHTML = "";
-  const enabledSet = new Set((s.enabledPlatforms || ["kuwo"]).filter(p => authState[p]));
+  const enabledSet = new Set((s.enabledPlatforms || ["kuwo"]).filter(p => isPlatformUnlocked(p)));
   if (enabledSet.size === 0) enabledSet.add("kuwo");
 
   const summary = document.getElementById("sourceSummaryBadge");
@@ -2715,7 +3181,9 @@ function renderSourceConfigList(s) {
   summary.textContent = `已选 ${enabledSet.size} 个 · ${names.join(" / ")}`;
 
   ALL_SOURCES.forEach(src => {
-    const unlocked = src.defaultFree || authState[src.id];
+    const hasCustom = Array.isArray(customSupportedPlatforms[src.id]);
+    const hasAuth = !!authState[src.id];
+    const unlocked = src.defaultFree || hasAuth || hasCustom;
     const isChecked = unlocked && enabledSet.has(src.id);
 
     const row = document.createElement("div");
@@ -2738,42 +3206,74 @@ function renderSourceConfigList(s) {
     const head = document.createElement("div");
     head.style.display = "flex";
     head.style.alignItems = "center";
-    head.style.gap = "8px";
+    head.style.gap = "6px";
+    head.style.flexWrap = "wrap";
 
     const title = document.createElement("span");
     title.style.fontWeight = "600";
     title.textContent = src.name;
+    head.appendChild(title);
 
-    const badge = document.createElement("span");
     if (src.defaultFree) {
-      badge.className = "badge badge-ok";
-      badge.textContent = "默认免登录";
-    } else if (unlocked) {
-      badge.className = "badge badge-ok";
-      badge.textContent = "已认证";
+      const b = document.createElement("span");
+      b.className = "badge badge-ok";
+      b.textContent = hasCustom ? "免登录 + 自定义源" : "默认免登录";
+      head.appendChild(b);
+    } else if (hasAuth && hasCustom) {
+      const b = document.createElement("span");
+      b.className = "badge badge-ok";
+      b.textContent = "已认证 + 自定义源互补";
+      head.appendChild(b);
+    } else if (hasAuth) {
+      const b = document.createElement("span");
+      b.className = "badge badge-ok";
+      b.textContent = "已认证";
+      head.appendChild(b);
+    } else if (hasCustom) {
+      const b = document.createElement("span");
+      b.className = "badge badge-info";
+      const qs = (customSupportedPlatforms[src.id] || []).map(q => QUALITY_SHORT_LABELS[q] || q).join("/");
+      b.textContent = "自定义音源可用" + (qs ? ` (${qs})` : "");
+      head.appendChild(b);
     } else {
-      badge.className = "badge badge-muted";
-      badge.textContent = "未认证";
+      const b = document.createElement("span");
+      b.className = "badge badge-muted";
+      b.textContent = "未就绪";
+      head.appendChild(b);
     }
 
-    head.append(title, badge);
     const desc = document.createElement("div");
     desc.className = "hint";
-    desc.textContent = unlocked ? src.desc : "需先在「音源认证」完成登录后勾选";
+    desc.textContent = unlocked
+      ? src.desc
+      : (src.hasOfficialLogin ? "可在「音源认证」扫码登录，或在「自定义音源」导入洛雪/第三方音源解锁" : "请先在「自定义音源」导入支持咪咕 (mg) 的洛雪或第三方音源");
     info.append(head, desc);
     left.append(chk, av, info);
 
     const right = document.createElement("div");
+    right.style.display = "flex";
+    right.style.gap = "6px";
     if (!unlocked) {
-      const goBtn = document.createElement("button");
-      goBtn.type = "button";
-      goBtn.className = "btn btn-sm";
-      goBtn.textContent = "去认证";
-      goBtn.onclick = (ev) => {
+      if (src.hasOfficialLogin) {
+        const goBtn = document.createElement("button");
+        goBtn.type = "button";
+        goBtn.className = "btn btn-sm";
+        goBtn.textContent = "去认证";
+        goBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          switchNav("auth");
+        };
+        right.appendChild(goBtn);
+      }
+      const csBtn = document.createElement("button");
+      csBtn.type = "button";
+      csBtn.className = "btn btn-sm";
+      csBtn.textContent = "导入音源";
+      csBtn.onclick = (ev) => {
         ev.stopPropagation();
-        switchNav("auth");
+        switchNav("custom");
       };
-      right.appendChild(goBtn);
+      right.appendChild(csBtn);
     } else {
       const stateTag = document.createElement("span");
       stateTag.className = isChecked ? "badge badge-ink" : "badge badge-muted";
@@ -2784,7 +3284,7 @@ function renderSourceConfigList(s) {
     row.append(left, right);
     row.onclick = (ev) => {
       if (!unlocked) {
-        showToast(`请先在「音源认证」中登录${src.name}`);
+        showToast(src.hasOfficialLogin ? `请先登录${src.name}或在「自定义音源」导入洛雪音源` : "请先在「自定义音源」导入支持咪咕的音源");
         return;
       }
       if (ev.target !== chk) chk.checked = !chk.checked;
@@ -2795,7 +3295,7 @@ function renderSourceConfigList(s) {
 }
 
 async function onToggleSearchSource(platId, wantChecked) {
-  const cur = new Set((currentSettings?.enabledPlatforms || ["kuwo"]).filter(p => authState[p]));
+  const cur = new Set((currentSettings?.enabledPlatforms || ["kuwo"]).filter(p => isPlatformUnlocked(p)));
   if (wantChecked) {
     cur.add(platId);
   } else {
@@ -2991,14 +3491,14 @@ function renderSearchFilterOptions(s) {
   const prev = sel.value;
   sel.innerHTML = "";
 
-  const enabled = (s.enabledPlatforms || ["kuwo"]).filter(p => p === "kuwo" || authState[p]);
+  const enabled = (s.enabledPlatforms || ["kuwo"]).filter(p => isPlatformUnlocked(p));
   const optAll = document.createElement("option");
   optAll.value = "";
   optAll.textContent = `按已选音源 (${enabled.length}个)`;
   sel.appendChild(optAll);
 
   ALL_SOURCES.forEach(src => {
-    if (src.defaultFree || authState[src.id]) {
+    if (isPlatformUnlocked(src.id)) {
       const opt = document.createElement("option");
       opt.value = src.id;
       opt.textContent = "仅搜 " + src.name;
@@ -3012,10 +3512,11 @@ function renderSearchFilterOptions(s) {
 
 function collectBasePayload(overrides = {}) {
   const base = currentSettings || {};
-  const validEnabled = (base.enabledPlatforms || ["kuwo"]).filter(p => p === "kuwo" || authState[p]);
+  const validEnabled = (base.enabledPlatforms || ["kuwo"]).filter(p => isPlatformUnlocked(p));
   const validDaily = (base.dailyRecommendPlatform && authState[base.dailyRecommendPlatform])
     ? base.dailyRecommendPlatform
     : "";
+  const prioEl = document.getElementById("customSourcePriority");
 
   return {
     saveDir: document.getElementById("saveDir").value.trim(),
@@ -3026,6 +3527,7 @@ function collectBasePayload(overrides = {}) {
     excludedExtensions: Array.from(workingExcludedExtensions),
     clearAfterDownload: document.getElementById("clearAfterDownload").checked,
     enabledPlatforms: validEnabled.length ? validEnabled : ["kuwo"],
+    customSourcePriority: prioEl ? prioEl.value : (base.customSourcePriority || "native_first"),
     saveOnFavorite: document.getElementById("saveOnFavorite").checked,
     saveOnPlay: document.getElementById("saveOnPlay").checked,
     enableDownloadPlaylist: document.getElementById("enableDownloadPlaylist").checked,
@@ -3284,8 +3786,8 @@ function getTrackTopSize(item) {
 
 function renderTrackRows(tbody, tracks, showIndex) {
   tbody.innerHTML = "";
-  const pShort = { kuwo: "酷我", qqmusic: "QQ音乐", netease: "网易云", kugou: "酷狗" };
-  const pDot = { kuwo: "dot-kuwo", qqmusic: "dot-qqmusic", netease: "dot-netease", kugou: "dot-kugou" };
+  const pShort = { kuwo: "酷我", qqmusic: "QQ音乐", netease: "网易云", kugou: "酷狗", migu: "咪咕" };
+  const pDot = { kuwo: "dot-kuwo", qqmusic: "dot-qqmusic", netease: "dot-netease", kugou: "dot-kugou", migu: "dot-migu" };
   tracks.forEach((item, idx) => {
     const tr = document.createElement("tr");
 
@@ -4189,6 +4691,762 @@ async function triggerScan() {
     showToast("已通知飞牛音乐扫描曲库");
   } catch (e) {
     showToast("扫描提示: " + e.message);
+  }
+}
+
+// =============================================================================
+// GitHub Releases 新版本检测与更新提醒
+// =============================================================================
+function formatArchLabel(plat) {
+  return plat === "arm" ? "ARM64 (arm)" : "x86_64 (x86)";
+}
+
+function renderUpdateIndicators() {
+  const pill = document.getElementById("brandVersionPill");
+  const sideBtn = document.getElementById("sidebarUpdateBtn");
+  const sideTxt = document.getElementById("sidebarUpdateText");
+  const banner = document.getElementById("topUpdateBanner");
+  const bannerTxt = document.getElementById("topUpdateBannerText");
+
+  const ver = currentUpdateInfo?.currentVersion || appVersion || "";
+  if (pill) {
+    if (currentUpdateInfo?.hasUpdate && currentUpdateInfo.latestVersion) {
+      pill.className = "ver-pill has-update";
+      pill.textContent = `v${ver} → v${currentUpdateInfo.latestVersion}`;
+      pill.title = `发现新版本 v${currentUpdateInfo.latestVersion}，点击查看更新内容`;
+    } else {
+      pill.className = "ver-pill";
+      pill.textContent = ver ? `v${ver}` : "版本";
+      pill.title = "点击查看当前版本与检查 GitHub 更新";
+    }
+  }
+
+  if (sideBtn && sideTxt) {
+    if (currentUpdateInfo?.hasUpdate && currentUpdateInfo.latestVersion) {
+      sideBtn.classList.add("has-update");
+      sideTxt.textContent = `发现新版 v${currentUpdateInfo.latestVersion}`;
+    } else {
+      sideBtn.classList.remove("has-update");
+      sideTxt.textContent = "检查版本更新";
+    }
+  }
+
+  if (banner && bannerTxt) {
+    const latestTag = currentUpdateInfo?.latestTag || "";
+    const ignoredTag = localStorage.getItem("hotmusic_ignored_update_tag") || "";
+    if (currentUpdateInfo?.hasUpdate && latestTag && ignoredTag !== latestTag) {
+      const titlePart = currentUpdateInfo.releaseTitle && currentUpdateInfo.releaseTitle !== latestTag
+        ? ` · ${currentUpdateInfo.releaseTitle}`
+        : "";
+      bannerTxt.textContent = `发现新版本 v${currentUpdateInfo.latestVersion}（当前 v${ver}）${titlePart}`;
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+  }
+}
+
+function dismissCurrentUpdateBanner() {
+  const latestTag = currentUpdateInfo?.latestTag || "";
+  if (latestTag) {
+    localStorage.setItem("hotmusic_ignored_update_tag", latestTag);
+  }
+  const banner = document.getElementById("topUpdateBanner");
+  if (banner) banner.classList.add("hidden");
+  showToast("已隐藏本版本顶部横幅，仍可随时点击左下角查看更新");
+}
+
+async function checkGithubUpdate(force = false, notifyToast = false) {
+  const btn = document.getElementById("btnForceCheckUpdate");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "检查中...";
+  }
+  try {
+    const res = await api("/api/update/check" + (force ? "?force=1" : ""));
+    if (res.update) {
+      currentUpdateInfo = res.update;
+      renderUpdateIndicators();
+      if (document.getElementById("updateModal").style.display === "flex") {
+        renderUpdateModalContent();
+      }
+      if (notifyToast) {
+        if (res.update.checkError) {
+          showToast(res.update.checkError);
+        } else if (res.update.hasUpdate) {
+          showToast(`发现 GitHub 新版本 v${res.update.latestVersion}！`);
+        } else {
+          showToast(`当前 v${res.update.currentVersion} 已是最新版本`);
+        }
+      }
+    }
+  } catch (e) {
+    if (notifyToast) showToast("检查更新失败: " + e.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "重新检查";
+    }
+  }
+}
+
+function renderUpdateModalContent() {
+  const curEl = document.getElementById("updCurrentVerText");
+  const latEl = document.getElementById("updLatestVerText");
+  const bodyArea = document.getElementById("updBodyArea");
+  const repoLink = document.getElementById("updRepoLink");
+  const actionsWrap = document.getElementById("updPrimaryActions");
+  if (!curEl || !latEl || !bodyArea || !actionsWrap) return;
+
+  const info = currentUpdateInfo;
+  const curVer = info?.currentVersion || appVersion || "--";
+  const curPlat = info?.currentPlatform || appPlatform || "x86";
+  curEl.textContent = `v${curVer} · ${formatArchLabel(curPlat)}`;
+
+  if (info?.releaseUrl && repoLink) {
+    repoLink.href = info.releaseUrl;
+  }
+
+  bodyArea.innerHTML = "";
+  actionsWrap.innerHTML = "";
+
+  const closeBtn = document.createElement("button");
+  closeBtn.type = "button";
+  closeBtn.className = "btn";
+  closeBtn.textContent = "关闭";
+  closeBtn.onclick = closeUpdateModal;
+
+  if (!info || (!info.latestVersion && !info.checkError)) {
+    latEl.style.color = "var(--ink-3)";
+    latEl.textContent = "正在连接 GitHub...";
+    actionsWrap.appendChild(closeBtn);
+    return;
+  }
+
+  if (info.checkError && !info.latestVersion) {
+    latEl.style.color = "var(--amber)";
+    latEl.textContent = "暂不可达";
+    const errBox = document.createElement("div");
+    errBox.className = "cs-test-banner err";
+    errBox.textContent = info.checkError + "（也可直接点击左下角打开 GitHub Releases 查看）";
+    bodyArea.appendChild(errBox);
+    actionsWrap.appendChild(closeBtn);
+    return;
+  }
+
+  if (info.hasUpdate) {
+    latEl.style.color = "var(--blue)";
+    latEl.textContent = `v${info.latestVersion} (可升级)`;
+
+    const metaRow = document.createElement("div");
+    metaRow.style.display = "flex";
+    metaRow.style.alignItems = "center";
+    metaRow.style.justifyContent = "space-between";
+    metaRow.style.gap = "8px";
+    metaRow.style.flexWrap = "wrap";
+
+    const titleEl = document.createElement("div");
+    titleEl.style.fontWeight = "600";
+    titleEl.style.fontSize = "13.5px";
+    titleEl.textContent = info.releaseTitle || (`版本 ${info.latestTag}`);
+    metaRow.appendChild(titleEl);
+
+    if (info.publishedAt) {
+      const dateStr = info.publishedAt.slice(0, 10);
+      const dateBadge = document.createElement("span");
+      dateBadge.className = "badge badge-info";
+      dateBadge.textContent = "发布于 " + dateStr;
+      metaRow.appendChild(dateBadge);
+    }
+    bodyArea.appendChild(metaRow);
+
+    if (info.releaseNotes) {
+      const notesBox = document.createElement("div");
+      notesBox.className = "release-notes-box";
+      notesBox.textContent = info.releaseNotes;
+      bodyArea.appendChild(notesBox);
+    }
+
+    if (info.recommendedAsset?.downloadUrl) {
+      const dlLink = document.createElement("a");
+      dlLink.className = "btn btn-primary";
+      dlLink.href = info.recommendedAsset.downloadUrl;
+      dlLink.target = "_blank";
+      dlLink.rel = "noopener noreferrer";
+      const sizeStr = info.recommendedAsset.size > 0 ? ` (${formatBytes(info.recommendedAsset.size)})` : "";
+      dlLink.textContent = `下载 ${formatArchLabel(curPlat)} 安装包${sizeStr}`;
+      actionsWrap.append(closeBtn, dlLink);
+    } else {
+      actionsWrap.appendChild(closeBtn);
+    }
+  } else {
+    latEl.style.color = "var(--green)";
+    latEl.textContent = `v${info.latestVersion} (已是最新)`;
+
+    const okBox = document.createElement("div");
+    okBox.className = "cs-test-banner ok";
+    okBox.textContent = `✓ 当前安装的 v${curVer} 已是 GitHub (${info.repo}) 最新正式版本。`;
+    bodyArea.appendChild(okBox);
+
+    if (info.releaseNotes) {
+      const notesBox = document.createElement("div");
+      notesBox.className = "release-notes-box";
+      notesBox.textContent = info.releaseNotes;
+      bodyArea.appendChild(notesBox);
+    }
+    actionsWrap.appendChild(closeBtn);
+  }
+}
+
+function openUpdateModal() {
+  document.getElementById("updateModal").style.display = "flex";
+  renderUpdateModalContent();
+  if (!currentUpdateInfo || (!currentUpdateInfo.latestVersion && !currentUpdateInfo.checkError)) {
+    checkGithubUpdate(true, false);
+  }
+}
+
+function closeUpdateModal() {
+  document.getElementById("updateModal").style.display = "none";
+}
+
+// =============================================================================
+// 自定义音源（洛雪 LX Music .js 脚本 & 通用第三方 HTTP API）管理
+// =============================================================================
+function applyCustomSourcesData(data) {
+  if (!data) return;
+  customSources = Array.isArray(data.sources) ? data.sources : [];
+  customSupportedPlatforms = (data.supportedPlatforms && typeof data.supportedPlatforms === "object")
+    ? data.supportedPlatforms
+    : {};
+  const enabledCount = customSources.filter(s => s.enabled).length;
+  const navCnt = document.getElementById("navCustomCount");
+  if (navCnt) navCnt.textContent = String(enabledCount);
+  if (data.settings) {
+    currentSettings = data.settings;
+  }
+  renderCustomSourcesPanel();
+  if (currentSettings) {
+    renderSourceConfigList(currentSettings);
+    renderSearchFilterOptions(currentSettings);
+  }
+}
+
+async function onChangeCustomSourcePriority() {
+  const val = document.getElementById("customSourcePriority").value;
+  const saved = await persistSettingsPatch({ customSourcePriority: val }, true);
+  if (saved) {
+    showToast(val === "custom_first"
+      ? "已切换为「自定义音源优先 · 原生兜底」"
+      : "已切换为「原生母带优先 · 自动互补」");
+  }
+}
+
+function renderCustomSourcesPanel() {
+  const covBar = document.getElementById("customPlatformCoverageBar");
+  const summaryBadge = document.getElementById("customSourcesSummaryBadge");
+  const listEl = document.getElementById("customSourcesList");
+  if (!covBar || !summaryBadge || !listEl) return;
+
+  const enabledCount = customSources.filter(s => s.enabled).length;
+  summaryBadge.className = "badge " + (enabledCount > 0 ? "badge-ok" : "badge-muted");
+  summaryBadge.textContent = `共 ${customSources.length} 个 · 已启用 ${enabledCount} 个`;
+
+  covBar.innerHTML = "";
+  const coveredKeys = ALL_SOURCES.map(s => s.id).filter(id => Array.isArray(customSupportedPlatforms[id]));
+  if (coveredKeys.length === 0) {
+    const emptySpan = document.createElement("span");
+    emptySpan.className = "hint";
+    emptySpan.textContent = "暂未启用任何自定义音源；导入洛雪 .js 音源或第三方接口后即可免登录解锁对应平台。";
+    covBar.appendChild(emptySpan);
+  } else {
+    coveredKeys.forEach(pid => {
+      const qs = (customSupportedPlatforms[pid] || []).map(q => QUALITY_SHORT_LABELS[q] || q);
+      const pill = document.createElement("span");
+      pill.className = "cs-cap-pill";
+      const dot = document.createElement("span");
+      dot.className = "plat-dot dot-" + pid;
+      const strong = document.createElement("strong");
+      strong.textContent = PLAT_NAMES[pid] || pid;
+      const qSpan = document.createElement("span");
+      qSpan.textContent = qs.length ? ("· " + qs.join(" / ")) : "";
+      pill.append(dot, strong, qSpan);
+      covBar.appendChild(pill);
+    });
+  }
+
+  listEl.innerHTML = "";
+  if (customSources.length === 0) {
+    const emptyCard = document.createElement("div");
+    emptyCard.className = "card";
+    emptyCard.style.textAlign = "center";
+    emptyCard.style.padding = "34px 20px";
+    emptyCard.innerHTML = `
+      <div style="font-size:14.5px;font-weight:600;color:var(--ink);margin-bottom:6px;">尚未导入自定义音源</div>
+      <div class="hint" style="max-width:520px;margin:0 auto 16px;">
+        支持直接导入社区常见的<strong>洛雪音乐（LX Music）自定义 <code>.js</code> 音源脚本</strong>，或接入自建 <code>lx-music-api-server</code> 等第三方 HTTP 接口；导入后无需登录 VIP 即可搜索、在线播放与下载无损 FLAC / Hi-Res 曲目。
+      </div>
+      <div style="display:flex;justify-content:center;gap:10px;flex-wrap:wrap;">
+        <button class="btn btn-primary" type="button" onclick="openLxImportModal()">+ 导入洛雪 .js 音源</button>
+        <button class="btn" type="button" onclick="openHttpSourceModal()">+ 添加 HTTP 接口源</button>
+      </div>
+    `;
+    listEl.appendChild(emptyCard);
+    return;
+  }
+
+  customSources.forEach((src, idx) => {
+    const card = document.createElement("div");
+    card.className = "cs-card" + (src.enabled ? "" : " is-disabled");
+
+    const head = document.createElement("div");
+    head.className = "cs-head";
+
+    const leftBox = document.createElement("div");
+    leftBox.style.minWidth = "0";
+    leftBox.style.flex = "1";
+
+    const titleRow = document.createElement("div");
+    titleRow.className = "cs-title-row";
+
+    const nameEl = document.createElement("span");
+    nameEl.className = "cs-name";
+    nameEl.textContent = src.name || "未命名音源";
+
+    const kindBadge = document.createElement("span");
+    kindBadge.className = "badge " + (src.kind === "lx_script" ? "badge-info" : "badge-ink");
+    kindBadge.textContent = src.kind === "lx_script" ? "洛雪 JS 脚本" : "HTTP 接口";
+    titleRow.append(nameEl, kindBadge);
+
+    if (src.version && src.kind === "lx_script") {
+      const verBadge = document.createElement("span");
+      verBadge.className = "badge badge-muted";
+      verBadge.textContent = src.version.startsWith("v") ? src.version : ("v" + src.version);
+      titleRow.appendChild(verBadge);
+    }
+    if (src.author) {
+      const authSpan = document.createElement("span");
+      authSpan.className = "hint";
+      authSpan.style.marginTop = "0";
+      authSpan.textContent = "by " + src.author;
+      titleRow.appendChild(authSpan);
+    }
+
+    leftBox.appendChild(titleRow);
+
+    if (src.description) {
+      const descEl = document.createElement("div");
+      descEl.className = "cs-meta";
+      descEl.textContent = src.description;
+      leftBox.appendChild(descEl);
+    }
+    if (src.sourceUrl) {
+      const urlEl = document.createElement("div");
+      urlEl.className = "cs-meta";
+      urlEl.textContent = "订阅地址：" + src.sourceUrl;
+      leftBox.appendChild(urlEl);
+    } else if (src.httpConfig?.urlTemplate) {
+      const tplEl = document.createElement("div");
+      tplEl.className = "cs-meta";
+      tplEl.textContent = `${src.httpConfig.method || "GET"} ${src.httpConfig.urlTemplate}`;
+      leftBox.appendChild(tplEl);
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "cs-actions";
+
+    const testBtn = document.createElement("button");
+    testBtn.type = "button";
+    testBtn.className = "btn btn-sm btn-soft";
+    testBtn.textContent = "测速验证";
+    testBtn.onclick = () => testCustomSource(src.id, testBtn);
+    actions.appendChild(testBtn);
+
+    if (src.kind === "lx_script" && src.sourceUrl) {
+      const refBtn = document.createElement("button");
+      refBtn.type = "button";
+      refBtn.className = "btn btn-sm";
+      refBtn.textContent = "更新";
+      refBtn.onclick = () => refreshCustomSource(src.id, refBtn);
+      actions.appendChild(refBtn);
+    } else if (src.kind === "http_api") {
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "btn btn-sm";
+      editBtn.textContent = "编辑";
+      editBtn.onclick = () => openHttpSourceModal(src);
+      actions.appendChild(editBtn);
+    }
+
+    const upBtn = document.createElement("button");
+    upBtn.type = "button";
+    upBtn.className = "mini-btn";
+    upBtn.textContent = "↑";
+    upBtn.title = "提高优先级";
+    upBtn.disabled = idx === 0;
+    upBtn.onclick = () => moveCustomSource(src.id, "up");
+
+    const downBtn = document.createElement("button");
+    downBtn.type = "button";
+    downBtn.className = "mini-btn";
+    downBtn.textContent = "↓";
+    downBtn.title = "降低优先级";
+    downBtn.disabled = idx === customSources.length - 1;
+    downBtn.onclick = () => moveCustomSource(src.id, "down");
+
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.className = "btn btn-sm btn-danger-ghost";
+    delBtn.textContent = "移除";
+    delBtn.onclick = () => removeCustomSource(src.id, src.name);
+
+    const toggleLbl = document.createElement("label");
+    toggleLbl.className = "toggle";
+    toggleLbl.title = src.enabled ? "已启用" : "已停用";
+    const chk = document.createElement("input");
+    chk.type = "checkbox";
+    chk.checked = !!src.enabled;
+    chk.onchange = () => toggleCustomSource(src.id, chk.checked);
+    const slider = document.createElement("span");
+    slider.className = "toggle-slider";
+    toggleLbl.append(chk, slider);
+
+    actions.append(upBtn, downBtn, delBtn, toggleLbl);
+    head.append(leftBox, actions);
+    card.appendChild(head);
+
+    const capsWrap = document.createElement("div");
+    capsWrap.className = "cs-caps";
+    (src.capabilities || []).forEach(cap => {
+      const pill = document.createElement("span");
+      pill.className = "cs-cap-pill";
+      const dot = document.createElement("span");
+      dot.className = "plat-dot dot-" + cap.platform;
+      const strong = document.createElement("strong");
+      strong.textContent = PLAT_NAMES[cap.platform] || cap.platform;
+      const qLabels = (cap.mappedQualities || []).map(q => QUALITY_SHORT_LABELS[q] || q).join(" / ");
+      const qSpan = document.createElement("span");
+      qSpan.textContent = qLabels ? ("· " + qLabels) : "";
+      pill.append(dot, strong, qSpan);
+      capsWrap.appendChild(pill);
+    });
+    card.appendChild(capsWrap);
+
+    const testRes = customSourceTestResults[src.id];
+    if (testRes) {
+      const banner = document.createElement("div");
+      banner.className = "cs-test-banner " + (testRes.ok ? "ok" : "err");
+      banner.textContent = testRes.message;
+      card.appendChild(banner);
+    }
+
+    listEl.appendChild(card);
+  });
+}
+
+function openLxImportModal() {
+  lxPickedScriptContent = "";
+  lxPickedFileName = "";
+  document.getElementById("lxFileInput").value = "";
+  document.getElementById("lxPickedFileTitle").textContent = "点击选择或拖拽洛雪 .js 音源文件到此处";
+  document.getElementById("lxPickedFileHint").textContent = "支持标准 LX Music Desktop / Mobile 自定义源脚本（UTF-8 编码，含 globalThis.lx / window.lx）";
+  document.getElementById("lxImportUrl").value = "";
+  document.getElementById("lxImportCode").value = "";
+  document.getElementById("lxOverrideName").value = "";
+  switchLxImportMode("file");
+  document.getElementById("lxImportModal").style.display = "flex";
+}
+
+function closeLxImportModal() {
+  document.getElementById("lxImportModal").style.display = "none";
+}
+
+function switchLxImportMode(mode) {
+  lxImportMode = mode;
+  ["file", "url", "paste"].forEach(m => {
+    const cap = m.charAt(0).toUpperCase() + m.slice(1);
+    document.getElementById("lxTab" + cap).classList.toggle("active", m === mode);
+    document.getElementById("lxPane" + cap).classList.toggle("hidden", m !== mode);
+  });
+}
+
+function handlePickedJsFile(file) {
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) {
+    showToast("脚本文件不能超过 2 MB");
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    lxPickedScriptContent = String(reader.result || "");
+    lxPickedFileName = file.name || "custom-source.js";
+    document.getElementById("lxPickedFileTitle").textContent = "已选择：" + lxPickedFileName;
+    document.getElementById("lxPickedFileHint").textContent = `文件大小 ${formatBytes(file.size)}，点击右下角「验证并导入」完成初始化`;
+  };
+  reader.onerror = () => showToast("读取本地文件失败");
+  reader.readAsText(file, "utf-8");
+}
+
+function onLxFilePicked(ev) {
+  const file = ev.target.files && ev.target.files[0];
+  handlePickedJsFile(file);
+}
+
+(function bindLxDropzone() {
+  const dz = document.getElementById("lxDropzone");
+  if (!dz) return;
+  dz.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    dz.classList.add("dragover");
+  });
+  dz.addEventListener("dragleave", () => dz.classList.remove("dragover"));
+  dz.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    dz.classList.remove("dragover");
+    const file = ev.dataTransfer?.files?.[0];
+    if (file) handlePickedJsFile(file);
+  });
+})();
+
+async function submitLxImport() {
+  const btn = document.getElementById("btnSubmitLxImport");
+  const overrideName = document.getElementById("lxOverrideName").value.trim();
+  let payload = { name: overrideName };
+
+  if (lxImportMode === "file") {
+    if (!lxPickedScriptContent.trim()) {
+      showToast("请先选择一个本地 .js 音源脚本文件");
+      return;
+    }
+    payload.script = lxPickedScriptContent;
+  } else if (lxImportMode === "url") {
+    const u = document.getElementById("lxImportUrl").value.trim();
+    if (!u) {
+      showToast("请输入在线 .js 音源脚本 URL");
+      return;
+    }
+    payload.url = u;
+  } else {
+    const code = document.getElementById("lxImportCode").value.trim();
+    if (!code) {
+      showToast("请粘贴 .js 音源脚本代码");
+      return;
+    }
+    payload.script = code;
+  }
+
+  btn.disabled = true;
+  btn.textContent = "正在沙箱初始化...";
+  try {
+    const res = await api("/api/custom-sources/import-lx", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    });
+    closeLxImportModal();
+    applyCustomSourcesData(res);
+    const platCount = (res.source?.capabilities || []).length;
+    showToast(`成功导入「${res.source?.name || "自定义音源"}」（支持 ${platCount} 个平台）`);
+  } catch (e) {
+    showToast("导入失败: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "验证并导入";
+  }
+}
+
+function openHttpSourceModal(existing = null) {
+  document.getElementById("httpModalTitle").textContent = existing ? "编辑第三方 HTTP 接口音源" : "添加第三方 HTTP 接口音源";
+  document.getElementById("httpSrcId").value = existing?.id || "";
+  document.getElementById("httpSrcName").value = existing?.name || "";
+  document.getElementById("httpSrcMethod").value = existing?.httpConfig?.method || "GET";
+  document.getElementById("httpSrcUrl").value = existing?.httpConfig?.urlTemplate || "";
+  document.getElementById("httpSrcRespPath").value = existing?.httpConfig?.responseUrlPath || "";
+
+  const hdrLines = [];
+  if (existing?.httpConfig?.headers) {
+    Object.entries(existing.httpConfig.headers).forEach(([k, v]) => hdrLines.push(`${k}: ${v}`));
+  }
+  document.getElementById("httpSrcHeaders").value = hdrLines.join("\n");
+
+  const activePlats = existing
+    ? new Set((existing.capabilities || []).map(c => c.platform))
+    : new Set(["kuwo", "qqmusic", "netease", "kugou", "migu"]);
+  document.querySelectorAll("#httpPlatChecks input[type='checkbox']").forEach(chk => {
+    chk.checked = activePlats.has(chk.value);
+  });
+
+  const firstCap = existing?.capabilities?.[0];
+  const activeQuals = firstCap
+    ? new Set(firstCap.mappedQualities || [])
+    : new Set(["hires", "flac", "320kmp3", "128kmp3"]);
+  document.querySelectorAll("#httpQualityChecks input[type='checkbox']").forEach(chk => {
+    chk.checked = activeQuals.has(chk.value);
+  });
+
+  document.getElementById("httpSourceModal").style.display = "flex";
+}
+
+function closeHttpSourceModal() {
+  document.getElementById("httpSourceModal").style.display = "none";
+}
+
+function applyHttpSourcePreset(preset) {
+  if (preset === "lx_server") {
+    if (!document.getElementById("httpSrcName").value.trim()) {
+      document.getElementById("httpSrcName").value = "自建洛雪 API Server";
+    }
+    document.getElementById("httpSrcMethod").value = "GET";
+    document.getElementById("httpSrcUrl").value = "http://127.0.0.1:9763/url/{lx_source}/{songmid}/{lx_quality}";
+    if (!document.getElementById("httpSrcHeaders").value.trim()) {
+      document.getElementById("httpSrcHeaders").value = "X-Request-Key: share-v2";
+    }
+    document.getElementById("httpSrcRespPath").value = "url";
+    showToast("已填入 lx-music-api-server 模板，请将地址与密钥改为你的服务端配置");
+  } else if (preset === "query_json") {
+    if (!document.getElementById("httpSrcName").value.trim()) {
+      document.getElementById("httpSrcName").value = "第三方音乐解析接口";
+    }
+    document.getElementById("httpSrcMethod").value = "GET";
+    document.getElementById("httpSrcUrl").value = "https://api.example.com/music/url?source={lx_source}&id={songmid}&br={lx_quality}";
+    document.getElementById("httpSrcRespPath").value = "";
+    showToast("已填入通用查询模板，请替换为实际接口地址");
+  }
+}
+
+async function submitHttpSource() {
+  const btn = document.getElementById("btnSubmitHttpSource");
+  const id = document.getElementById("httpSrcId").value.trim();
+  const name = document.getElementById("httpSrcName").value.trim();
+  const method = document.getElementById("httpSrcMethod").value;
+  const urlTemplate = document.getElementById("httpSrcUrl").value.trim();
+  const responseUrlPath = document.getElementById("httpSrcRespPath").value.trim();
+  const rawHeaders = document.getElementById("httpSrcHeaders").value;
+
+  const headers = {};
+  rawHeaders.split(/\r?\n/).forEach(line => {
+    const idx = line.indexOf(":");
+    if (idx > 0) {
+      const k = line.slice(0, idx).trim();
+      const v = line.slice(idx + 1).trim();
+      if (k && v) headers[k] = v;
+    }
+  });
+
+  const platforms = Array.from(document.querySelectorAll("#httpPlatChecks input:checked")).map(c => c.value);
+  const qualities = Array.from(document.querySelectorAll("#httpQualityChecks input:checked")).map(c => c.value);
+
+  btn.disabled = true;
+  try {
+    const res = await api("/api/custom-sources/upsert-http", {
+      method: "POST",
+      body: JSON.stringify({
+        id: id || null,
+        name,
+        urlTemplate,
+        method,
+        headers,
+        responseUrlPath,
+        platforms,
+        qualities
+      })
+    });
+    closeHttpSourceModal();
+    applyCustomSourcesData(res);
+    showToast(`已保存接口音源「${res.source?.name || name}」`);
+  } catch (e) {
+    showToast("保存失败: " + e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+async function toggleCustomSource(id, enabled) {
+  try {
+    const res = await api(`/api/custom-sources/${encodeURIComponent(id)}/toggle`, {
+      method: "POST",
+      body: JSON.stringify({ enabled })
+    });
+    applyCustomSourcesData(res);
+    showToast(enabled ? "已启用该自定义音源" : "已停用该自定义音源");
+  } catch (e) {
+    showToast(e.message);
+    renderCustomSourcesPanel();
+  }
+}
+
+async function moveCustomSource(id, direction) {
+  try {
+    const res = await api(`/api/custom-sources/${encodeURIComponent(id)}/move`, {
+      method: "POST",
+      body: JSON.stringify({ direction })
+    });
+    applyCustomSourcesData(res);
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function refreshCustomSource(id, btn) {
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "更新中...";
+  try {
+    const res = await api(`/api/custom-sources/${encodeURIComponent(id)}/refresh`, {
+      method: "POST",
+      body: "{}"
+    });
+    applyCustomSourcesData(res);
+    showToast("音源脚本已拉取最新代码并重新初始化");
+  } catch (e) {
+    showToast("更新失败: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+async function removeCustomSource(id, name) {
+  if (!confirm(`确定要移除自定义音源「${name || id}」吗？`)) return;
+  try {
+    const res = await api(`/api/custom-sources/${encodeURIComponent(id)}/remove`, {
+      method: "POST",
+      body: "{}"
+    });
+    delete customSourceTestResults[id];
+    applyCustomSourcesData(res);
+    showToast("已移除自定义音源");
+  } catch (e) {
+    showToast(e.message);
+  }
+}
+
+async function testCustomSource(id, btn) {
+  const orig = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "测试中...";
+  try {
+    const res = await api(`/api/custom-sources/${encodeURIComponent(id)}/test`, {
+      method: "POST",
+      body: "{}"
+    });
+    const pName = PLAT_NAMES[res.platform] || res.platform;
+    const qName = QUALITY_SHORT_LABELS[res.quality] || res.quality;
+    customSourceTestResults[id] = {
+      ok: true,
+      message: `✓ 验证通过 (${res.elapsedMs}ms) · [${pName} · ${qName}] ${res.song} → 已成功获取音频直链 (${res.host || "CDN"})`
+    };
+    renderCustomSourcesPanel();
+    showToast(`音源验证通过 (${res.elapsedMs}ms)`);
+  } catch (e) {
+    customSourceTestResults[id] = {
+      ok: false,
+      message: `✕ 验证未通过：${e.message}`
+    };
+    renderCustomSourcesPanel();
+    showToast("验证未通过: " + e.message);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
   }
 }
 

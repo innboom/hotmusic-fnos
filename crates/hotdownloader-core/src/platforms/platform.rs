@@ -17,6 +17,9 @@ pub enum Platform {
     /// 网易云音乐
     #[serde(rename = "netease")]
     Netease,
+    /// 咪咕音乐
+    #[serde(rename = "migu")]
+    Migu,
 }
 
 impl FromStr for Platform {
@@ -29,6 +32,7 @@ impl FromStr for Platform {
             "kuwo" => Ok(Self::Kuwo),
             "kugou" => Ok(Self::Kugou),
             "netease" => Ok(Self::Netease),
+            "migu" => Ok(Self::Migu),
             _ => Err(format!("不支持的平台: {value}")),
         }
     }
@@ -44,6 +48,7 @@ mod tests {
         assert_eq!("kuwo".parse::<Platform>().unwrap(), Platform::Kuwo);
         assert_eq!("kugou".parse::<Platform>().unwrap(), Platform::Kugou);
         assert_eq!("netease".parse::<Platform>().unwrap(), Platform::Netease);
+        assert_eq!("migu".parse::<Platform>().unwrap(), Platform::Migu);
         assert_eq!(
             "other".parse::<Platform>().unwrap_err(),
             "不支持的平台: other"

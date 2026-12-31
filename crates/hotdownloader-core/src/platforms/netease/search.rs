@@ -16,19 +16,21 @@ pub(super) async fn search_page(
     cookie: &str,
 ) -> Result<(Vec<Value>, bool, u64), String> {
     let offset = page_offset(page, limit)?;
-    let (data, _) = request(
-        "/api/cloudsearch/pc",
-        json!({
-            "s": keyword,
-            "type": kind,
-            "limit": limit,
-            "offset": offset,
-            "total": true
-        }),
-        cookie,
-        true,
-    )
-    .await?;
+    let payload = json!({
+        "s": keyword,
+        "type": kind,
+        "limit": limit,
+        "offset": offset,
+        "total": true
+    });
+    let (data, _) = match request("/api/cloudsearch/pc", payload.clone(), cookie, true).await {
+        Ok(res) => res,
+        Err(_) if cookie.trim().is_empty() => {
+            let guest = super::client::anonymous_cookie().await?;
+            request("/api/cloudsearch/pc", payload, &guest, true).await?
+        }
+        Err(e) => return Err(e),
+    };
     let result = data.get("result").ok_or("网易云搜索响应缺少 result")?;
     let rows = list(&result[field]);
     let total = result[count_field].as_u64().unwrap_or(0);

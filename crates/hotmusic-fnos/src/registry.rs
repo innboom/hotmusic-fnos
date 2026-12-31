@@ -70,6 +70,7 @@ impl OnlineTrackEntry {
             "qqmusic" => "QQ",
             "netease" => "网易",
             "kugou" => "酷狗",
+            "migu" => "咪咕",
             _ => "在线",
         }
     }

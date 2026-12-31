@@ -17,6 +17,8 @@ tasks.json
 track-registry.json
 playlist-extras.json
 daily-recommend-cache.json
+custom-sources.json
+custom-sources/
 stream-cache/
 *.log
 *.sock

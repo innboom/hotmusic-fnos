@@ -66,7 +66,8 @@ pub const PRIMARY_OUTPUT_EXTENSIONS: &[&str] = &[
     "flac", "ape", "wav", "mp3", "ogg", "m4a", "aac", "wma",
 ];
 
-pub const SUPPORTED_PLATFORMS: &[&str] = &["kuwo", "qqmusic", "netease", "kugou"];
+pub const SUPPORTED_PLATFORMS: &[&str] = &["kuwo", "qqmusic", "netease", "kugou", "migu"];
+pub const CUSTOM_SOURCE_PRIORITIES: &[&str] = &["native_first", "custom_first"];
 /// 每日推荐仅允许选择三家需登录认证的平台（未选时为空字符串 `""`）。
 pub const DAILY_RECOMMEND_PLATFORMS: &[&str] = &["", "netease", "qqmusic", "kugou"];
 
@@ -118,6 +119,10 @@ fn default_daily_recommend_platform() -> String {
     String::new()
 }
 
+fn default_custom_source_priority() -> String {
+    "native_first".to_string()
+}
+
 pub fn default_quality_downgrade_order() -> Vec<String> {
     ALL_QUALITIES.iter().map(|s| (*s).to_string()).collect()
 }
@@ -144,9 +149,14 @@ pub struct FnOsSettings {
     /// 用户选择排除的音频文件后缀名列表（如 `["ape", "mp3", "ogg"]`，不带点的小写扩展名）。
     #[serde(default)]
     pub excluded_extensions: Vec<String>,
-    /// 启用的音源平台列表（按优先级排序：`kuwo`, `qqmusic`, `netease`, `kugou`）。
+    /// 启用的音源平台列表（按优先级排序：`kuwo`, `qqmusic`, `netease`, `kugou`, `migu`）。
     #[serde(default = "default_platforms")]
     pub enabled_platforms: Vec<String>,
+    /// 自定义音源（洛雪 JS / 第三方 HTTP API）与原生直连的调用优先级：
+    /// - `native_first`（默认）：酷我及已登录平台优先原生直连解密母带，未登录或无 VIP 权限自动切换自定义音源；
+    /// - `custom_first`：优先调用已启用的自定义音源，不支持该档位或失败时回退原生直连。
+    #[serde(default = "default_custom_source_priority")]
+    pub custom_source_priority: String,
     /// 在飞牛音乐中点击「收藏 ♥」时自动按默认音质解密保存到保存目录。
     #[serde(default = "default_true")]
     pub save_on_favorite: bool,
@@ -210,6 +220,7 @@ impl Default for FnOsSettings {
             disabled_qualities: Vec::new(),
             excluded_extensions: Vec::new(),
             enabled_platforms: default_platforms(),
+            custom_source_priority: default_custom_source_priority(),
             save_on_favorite: true,
             save_on_play: false,
             show_source_prefix: true,
@@ -309,6 +320,9 @@ impl FnOsSettings {
         self.feiniu_search_result_limit = self.feiniu_search_result_limit.clamp(15, 300);
         if !DAILY_RECOMMEND_PLATFORMS.contains(&self.daily_recommend_platform.as_str()) {
             self.daily_recommend_platform = default_daily_recommend_platform();
+        }
+        if !CUSTOM_SOURCE_PRIORITIES.contains(&self.custom_source_priority.as_str()) {
+            self.custom_source_priority = default_custom_source_priority();
         }
     }
 

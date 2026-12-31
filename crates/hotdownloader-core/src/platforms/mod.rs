@@ -10,6 +10,7 @@ pub mod kugou;
 pub mod kuwo;
 pub mod login_status;
 pub mod lyric;
+pub mod migu;
 pub mod netease;
 pub mod qqmusic;
 

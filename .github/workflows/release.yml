@@ -84,6 +84,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Download x86 & ARM FPK artifacts
         uses: actions/download-artifact@v4
@@ -110,30 +112,40 @@ jobs:
           [ -f "$FPK_X86" ] || { echo "Missing $FPK_X86" >&2; exit 1; }
           [ -f "$FPK_ARM" ] || { echo "Missing $FPK_ARM" >&2; exit 1; }
 
-          cat > release_notes.md <<EOF
-          ## HotMusic 飞牛音乐无损扩展 ${TAG}（x86_64 & ARM64 双架构）
+          PREV_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]+' | grep -Fxv "$TAG" | head -n1 || true)"
+          if [ -n "$PREV_TAG" ]; then
+            CHANGELOG="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s' || true)"
+          else
+            CHANGELOG="$(git log -n 10 --no-merges --pretty=format:'- %s' || true)"
+          fi
+          if [ -z "$CHANGELOG" ]; then
+            CHANGELOG="- 常规更新与体验优化 (${TAG})"
+          fi
 
-          ### 本次修复说明（${TAG} · 修复安装后打开显示 502 Bad Gateway 问题）
-          - **修复统一网关 \`gatewaySocket\` 路径与软链接兼容缺陷**：将主网关 Unix Socket 直接创建并绑定于飞牛统一网关规范要求的 \`\${TRIM_APPDEST}/hotmusic-fnos.sock\`（即 \`target/hotmusic-fnos.sock\` 真实 Socket，不再依赖跨目录软链接），同时支持 \`/var/apps/hotmusic-fnos/hotmusic-fnos.sock\` 双路径真实直绑与开机延迟自动补绑，持久化记录应用卷路径并补充 \`RequiresMountsFor\` 存储卷挂载依赖，彻底解决跨卷权限/\`lstat\` 校验及 NAS 重启后打开报 \`502 Bad Gateway\` 的问题。
-          - **新增启动就绪轮询校验与向导开关类型修正**：在 \`cmd/main start\` 中等待网关 Socket 真实就绪并确认进程存活后再返回成功（避免 \`Type=simple\` 异步竞态导致刚装完立刻打开报 \`502\`）；将安装向导 \`wizard/install\` 中 \`switch\` 的 \`initValue\` 修正为规范布尔值 \`true\`，并使用安全转义生成初始配置。
-          - **消除大曲库冷启动阻塞 & 增强损坏配置自愈容错**：对 \`music.db\` 路径嗅探增加 4 MiB 读取上限、音频父目录提取去重与 60 秒内存缓存，并在已有合法保存目录时跳过冷启动扫盘；当 \`fnos-settings.json\` 或 \`tasks.json\` 异常损坏时自动备份为 \`.bak\` 并回退默认状态，防止后台进程启动退出导致桌面打不开。
-          - **管理端路由与错误码防网关拦截优化**：前端新增无尾斜杠网关路径兼容（同时兼容 \`/app/hotmusic-fnos\` 与 \`/app/hotmusic-fnos/\`），并将未配置每日推荐等业务提示状态码调整为 \`400\`，避免外层网关拦截 \`502\` 响应页。
-
-          ### 安装包架构选择
-          - **\`hotmusic-fnos-${VERSION}-x86.fpk\`**：适用于 **Intel / AMD x86_64** 架构飞牛 NAS（\`platform = x86\`）
-          - **\`hotmusic-fnos-${VERSION}-arm.fpk\`**：适用于 **ARM64 / aarch64** 架构飞牛 NAS（\`platform = arm\`）
-
-          ### 核心特性一览
-          - **x86_64 & ARM64 双架构原生支持**：同时提供 \`x86\` 与 \`arm\` 静态单二进制 \`.fpk\` 离线安装包，构建阶段自动校验 ELF 架构头与飞牛 \`manifest\` 一致性。
-          - **在线搜歌与飞牛端深分页支持**：管理页「在线搜歌」与「下载记录」支持极简不换行单行分页器；飞牛音乐代理侧支持本地优先增量搜索池与在线深分页、单次聚合返回条数调节（30–300 首）及 \`关键词 @2\` 快捷翻页。
-          - **自定义音质降级顺序 & 音频后缀排除**：支持拖拽调整 19 档音质降级优先级、按需跳过指定档位，以及按后缀名排除全部 10 种音频格式。
-          - **下载设置与飞牛端记录同步清空**：支持弹窗选择飞牛曲库目录；下载完成后自动清空任务记录，并**同步清空飞牛音乐「⬇ 下载无损到曲库」歌单记录**。
-          - **音源认证、音源配置与每日推荐**：默认酷我免登录就绪，网易云 / QQ 音乐 / 酷狗音乐支持扫码或凭据认证，选几个音源即搜索几个音源，支持认证平台专属每日推荐与曲目大小显示。
-
-          ### 安装 / 升级方式
-          1. 根据你的飞牛设备 CPU 架构下载对应的 \`hotmusic-fnos-${VERSION}-x86.fpk\` 或 \`hotmusic-fnos-${VERSION}-arm.fpk\`。
-          2. 在飞牛 NAS「应用中心 → 手动安装」中上传安装或直接覆盖升级（原有设置与登录凭据自动保留）。
-          EOF
+          {
+            echo "## HotMusic 飞牛音乐无损扩展 ${TAG}（x86_64 & ARM64 双架构）"
+            echo ""
+            if [ -n "$PREV_TAG" ]; then
+              echo "### 本次更新内容（${PREV_TAG} → ${TAG}）"
+            else
+              echo "### 本次更新内容（${TAG}）"
+            fi
+            echo "$CHANGELOG"
+            echo ""
+            echo "### 安装包架构选择"
+            echo "- **\`hotmusic-fnos-${VERSION}-x86.fpk\`**：适用于 **Intel / AMD x86_64** 架构飞牛 NAS（\`platform = x86\`）"
+            echo "- **\`hotmusic-fnos-${VERSION}-arm.fpk\`**：适用于 **ARM64 / aarch64** 架构飞牛 NAS（\`platform = arm\`）"
+            echo ""
+            echo "### 核心特性一览"
+            echo "- **洛雪（LX Music）自定义 \`.js\` 音源 & 第三方 HTTP 接口支持**：内嵌纯 Rust \`boa_engine\` JS 沙箱，支持上传/链接订阅/粘贴洛雪 \`.js\` 脚本或接入 \`lx-music-api-server\` 等接口，免登录解锁五大平台（酷我 / QQ 音乐 / 网易云 / 酷狗 / 咪咕），并与原生母带解密自动互补。"
+            echo "- **GitHub 新版本自动提醒**：管理界面内置版本更新检测，发布新版后用户可在界面直接查看更新日志并一键下载对应架构 \`.fpk\`。"
+            echo "- **x86_64 & ARM64 双架构纯静态单二进制**：无 Node.js、无 Python、无 Docker 依赖，构建阶段自动校验 ELF 架构头与飞牛 \`manifest\`。"
+            echo "- **自定义音质降级顺序 & 音频后缀排除 & 飞牛记录同步清理**：支持 19 档音质拖拽排序、10 种后缀过滤、在线深分页及飞牛下载歌单双向清理。"
+            echo ""
+            echo "### 安装 / 升级方式"
+            echo "1. 根据你的飞牛设备 CPU 架构下载对应的 \`hotmusic-fnos-${VERSION}-x86.fpk\` 或 \`hotmusic-fnos-${VERSION}-arm.fpk\`。"
+            echo "2. 在飞牛 NAS「应用中心 → 手动安装」中上传安装或直接覆盖升级（原有设置、登录凭据与自定义音源均自动保留）。"
+          } > release_notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$FPK_X86" "$FPK_ARM" dist/SHA256SUMS.txt --clobber

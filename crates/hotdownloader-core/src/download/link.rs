@@ -150,6 +150,14 @@ impl DownloadLinkProvider for PlatformDownloadLinkProvider {
                     )
                     .await
                 }
+                Platform::Migu => {
+                    crate::platforms::migu::link::get_download_link(
+                        &self.client,
+                        song_mid,
+                        filename,
+                    )
+                    .await
+                }
             }
         })
     }

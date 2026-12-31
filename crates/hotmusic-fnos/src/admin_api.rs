@@ -12,6 +12,7 @@ use std::convert::Infallible;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Instant;
 
 use bytes::Bytes;
 use hotdownloader_core::platforms;
@@ -25,6 +26,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::config::{detect_fnos_music_dirs, FnOsSettings, ALL_AUDIO_EXTENSIONS, ALL_QUALITIES};
+use crate::custom_sources::UpsertHttpSourceInput;
 use crate::fnmusic_proxy::serve_local_file_with_range;
 use crate::recommend::DOWNLOAD_PLAYLIST_GUID;
 use crate::registry::make_disguised_guid;
@@ -45,7 +47,7 @@ fn parse_query(query: Option<&str>) -> HashMap<String, String> {
 }
 
 async fn read_json_body(req: Request<Incoming>) -> Result<Value, String> {
-    let limited = Limited::new(req.into_body(), 1024 * 1024);
+    let limited = Limited::new(req.into_body(), 4 * 1024 * 1024);
     let bytes = limited
         .collect()
         .await
@@ -113,6 +115,8 @@ pub async fn handle_admin_request(
         return Ok(json_ok(json!({
             "ok": true,
             "version": env!("CARGO_PKG_VERSION"),
+            "platform": crate::updater::current_fnos_platform(),
+            "update": runtime.updater.peek_cached(),
             "takeoverActive": runtime.takeover_active.load(Ordering::Relaxed),
             "upstreamConnected": runtime.upstream.has_upstream(),
             "upstreamEndpoint": runtime.upstream.endpoint_display(),
@@ -121,6 +125,9 @@ pub async fn handle_admin_request(
             "detectedMusicDirs": detect_fnos_music_dirs(),
             "qualities": ALL_QUALITIES,
             "audioExtensions": ALL_AUDIO_EXTENSIONS,
+            "customSourcesCount": runtime.custom_sources.list().len(),
+            "enabledCustomSourcesCount": runtime.custom_sources.enabled_count(),
+            "customSupportedPlatforms": runtime.custom_sources.supported_platforms_summary(),
             "stats": {
                 "indexedTracks": reg_total,
                 "favoritedTracks": reg_favs,
@@ -640,7 +647,278 @@ pub async fn handle_admin_request(
         });
     }
 
+    // 8.5 GitHub Releases 新版本检测接口 (`/api/update/check?force=1`)
+    if method == Method::GET && path == "/api/update/check" {
+        let force = matches!(
+            query.get("force").or_else(|| query.get("refresh")).map(|s| s.as_str()),
+            Some("1" | "true" | "yes")
+        );
+        let result = runtime.updater.check(force).await;
+        return Ok(json_ok(json!({
+            "ok": true,
+            "update": result,
+        })));
+    }
+
+    // 9. 自定义音源管理（洛雪 LX Music .js 脚本导入/链接更新/测试 & 通用第三方 HTTP API 音源配置）
+    if method == Method::GET && path == "/api/custom-sources" {
+        let settings = runtime.sync_settings_with_auth();
+        return Ok(json_ok(json!({
+            "ok": true,
+            "sources": runtime.custom_sources.list(),
+            "supportedPlatforms": runtime.custom_sources.supported_platforms_summary(),
+            "settings": settings,
+        })));
+    }
+
+    if method == Method::POST && path == "/api/custom-sources/import-lx" {
+        return Ok(match read_json_body(req).await {
+            Ok(v) => {
+                let script = v["script"].as_str().unwrap_or("").to_string();
+                let url = v["url"].as_str().unwrap_or("").trim().to_string();
+                let replace_id = v["replaceId"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let override_name = v["name"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+
+                let res = if !script.trim().is_empty() {
+                    let url_opt = (!url.is_empty()).then_some(url);
+                    runtime
+                        .custom_sources
+                        .import_lx_script(script, url_opt, replace_id, override_name)
+                        .await
+                } else if !url.is_empty() {
+                    runtime
+                        .custom_sources
+                        .import_lx_from_url(&url, replace_id)
+                        .await
+                } else {
+                    Err("请上传/粘贴 .js 音源脚本内容，或填入在线脚本 URL".into())
+                };
+
+                match res {
+                    Ok(entry) => {
+                        let settings = runtime.on_custom_sources_changed();
+                        json_ok(json!({
+                            "ok": true,
+                            "source": entry,
+                            "sources": runtime.custom_sources.list(),
+                            "supportedPlatforms": runtime.custom_sources.supported_platforms_summary(),
+                            "settings": settings,
+                        }))
+                    }
+                    Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+                }
+            }
+            Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+        });
+    }
+
+    if method == Method::POST && path == "/api/custom-sources/upsert-http" {
+        return Ok(match read_json_body(req).await {
+            Ok(v) => match serde_json::from_value::<UpsertHttpSourceInput>(v) {
+                Ok(input) => match runtime.custom_sources.upsert_http_source(input) {
+                    Ok(entry) => {
+                        let settings = runtime.on_custom_sources_changed();
+                        json_ok(json!({
+                            "ok": true,
+                            "source": entry,
+                            "sources": runtime.custom_sources.list(),
+                            "supportedPlatforms": runtime.custom_sources.supported_platforms_summary(),
+                            "settings": settings,
+                        }))
+                    }
+                    Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+                },
+                Err(e) => json_error(StatusCode::BAD_REQUEST, &format!("参数格式错误: {e}")),
+            },
+            Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+        });
+    }
+
+    if method == Method::POST && path.starts_with("/api/custom-sources/") {
+        let rest = path.trim_start_matches("/api/custom-sources/");
+        let parts: Vec<&str> = rest.split('/').collect();
+        if parts.len() == 2 {
+            let id = parts[0];
+            let action = parts[1];
+            let body = read_json_body(req).await.unwrap_or_else(|_| json!({}));
+
+            return Ok(match action {
+                "toggle" => {
+                    let enabled = body["enabled"].as_bool().unwrap_or(true);
+                    match runtime.custom_sources.set_enabled(id, enabled) {
+                        Ok(entry) => {
+                            let settings = runtime.on_custom_sources_changed();
+                            json_ok(json!({
+                                "ok": true,
+                                "source": entry,
+                                "sources": runtime.custom_sources.list(),
+                                "supportedPlatforms": runtime.custom_sources.supported_platforms_summary(),
+                                "settings": settings,
+                            }))
+                        }
+                        Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+                    }
+                }
+                "move" => {
+                    let dir = body["direction"].as_str().unwrap_or("up");
+                    match runtime.custom_sources.move_source(id, dir) {
+                        Ok(list) => {
+                            let settings = runtime.on_custom_sources_changed();
+                            json_ok(json!({
+                                "ok": true,
+                                "sources": list,
+                                "supportedPlatforms": runtime.custom_sources.supported_platforms_summary(),
+                                "settings": settings,
+                            }))
+                        }
+                        Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+                    }
+                }
+                "refresh" => match runtime.custom_sources.refresh_lx_source(id).await {
+                    Ok(entry) => {
+                        let settings = runtime.on_custom_sources_changed();
+                        json_ok(json!({
+                            "ok": true,
+                            "source": entry,
+                            "sources": runtime.custom_sources.list(),
+                            "supportedPlatforms": runtime.custom_sources.supported_platforms_summary(),
+                            "settings": settings,
+                        }))
+                    }
+                    Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+                },
+                "remove" => match runtime.custom_sources.remove_source(id) {
+                    Ok(_) => {
+                        let settings = runtime.on_custom_sources_changed();
+                        json_ok(json!({
+                            "ok": true,
+                            "sources": runtime.custom_sources.list(),
+                            "supportedPlatforms": runtime.custom_sources.supported_platforms_summary(),
+                            "settings": settings,
+                        }))
+                    }
+                    Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+                },
+                "test" => handle_test_custom_source(&runtime, id, &body).await,
+                _ => json_error(StatusCode::NOT_FOUND, "未知自定义音源操作"),
+            });
+        }
+    }
+
     Ok(json_error(StatusCode::NOT_FOUND, "未知管理接口"))
+}
+
+async fn handle_test_custom_source(
+    runtime: &Arc<AppRuntime>,
+    id: &str,
+    body: &Value,
+) -> Response<HttpBody> {
+    let Some(source) = runtime.custom_sources.get_by_id(id) else {
+        return json_error(StatusCode::NOT_FOUND, "未找到该自定义音源");
+    };
+    let requested_plat = body["platform"].as_str().unwrap_or("").trim();
+    let keyword = body["keyword"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("晴天 周杰伦");
+
+    let cap = if !requested_plat.is_empty() {
+        source
+            .capabilities
+            .iter()
+            .find(|c| c.platform == requested_plat)
+    } else {
+        // 优先挑选免登录最有代表性的平台测试
+        ["qqmusic", "netease", "kuwo", "kugou", "migu"]
+            .into_iter()
+            .find_map(|p| source.capabilities.iter().find(|c| c.platform == p))
+            .or_else(|| source.capabilities.first())
+    };
+    let Some(cap) = cap else {
+        return json_error(StatusCode::BAD_REQUEST, "该音源未配置可测试的平台");
+    };
+
+    let Ok(plat_enum) = cap.platform.parse::<hotdownloader_core::platforms::Platform>() else {
+        return json_error(StatusCode::BAD_REQUEST, "不支持的测试平台");
+    };
+
+    // 搜索一首真实候选歌曲进行端到端取链测试（临时不依赖该音源是否已开启全局勾选）
+    let win = match runtime
+        .search_single_platform_raw(&cap.platform, keyword, 5)
+        .await
+    {
+        Ok(tracks) if !tracks.is_empty() => tracks,
+        Ok(_) => return json_error(StatusCode::BAD_REQUEST, "测试搜索未返回候选曲目，请换个关键词重试"),
+        Err(e) => return json_error(StatusCode::BAD_REQUEST, &format!("测试搜索失败: {e}")),
+    };
+
+    let quality_pref = ["hires", "flac", "320kmp3", "128kmp3", "臻品母带", "超清母带"];
+    let mut last_err = String::new();
+    for track in win.iter().take(3) {
+        let mut candidate_items: Vec<_> = quality_pref
+            .iter()
+            .filter(|&&q| cap.mapped_qualities.iter().any(|mq| mq == q))
+            .filter_map(|&q| track.qualities.iter().find(|item| item.quality == q))
+            .collect();
+        if candidate_items.is_empty() {
+            if let Some(first) = track.qualities.first() {
+                candidate_items.push(first);
+            }
+        }
+        for q_item in candidate_items {
+            let started = Instant::now();
+            match runtime
+                .custom_sources
+                .resolve_with_single_source(
+                    &source,
+                    plat_enum,
+                    &track.song_mid,
+                    &q_item.filename,
+                    Some(track),
+                )
+                .await
+            {
+                Ok((url, ekey)) => {
+                    let host_preview = reqwest::Url::parse(&url)
+                        .ok()
+                        .and_then(|u| u.host_str().map(str::to_string))
+                        .unwrap_or_default();
+                    return json_ok(json!({
+                        "ok": true,
+                        "platform": cap.platform,
+                        "song": format!("{} - {}", track.title, track.artist),
+                        "quality": q_item.quality,
+                        "host": host_preview,
+                        "url": url,
+                        "hasEkey": !ekey.is_empty(),
+                        "elapsedMs": started.elapsed().as_millis() as u64,
+                    }));
+                }
+                Err(e) => {
+                    last_err = e;
+                }
+            }
+        }
+    }
+
+    json_error(
+        StatusCode::BAD_REQUEST,
+        &format!(
+            "音源取链测试未通过: {}",
+            if last_err.is_empty() {
+                "未匹配到可解析的音质档位".to_string()
+            } else {
+                last_err
+            }
+        ),
+    )
 }
 
 fn handle_list_dirs(requested: &str) -> Response<HttpBody> {

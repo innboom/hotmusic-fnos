@@ -34,6 +34,7 @@ use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
 use crate::config::{FnOsEnvironment, FnOsSettings, PRIMARY_OUTPUT_EXTENSIONS, SUPPORTED_PLATFORMS};
+use crate::custom_sources::{sanitize_fallback_safe_error, CustomSourceStore};
 use crate::recommend::{
     platform_cn_name, today_date_cn, DailyRecommendBundle, PlaylistAndRecommendStore,
     DOWNLOAD_PLAYLIST_GUID,
@@ -41,6 +42,7 @@ use crate::recommend::{
 use crate::registry::{
     entry_from_core_song, make_disguised_guid, now_secs, OnlineTrackEntry, TrackRegistry,
 };
+use crate::updater::UpdateChecker;
 use crate::upstream::UpstreamClient;
 
 const STREAM_CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024; // 512 MB 临时试听解密缓存上限
@@ -101,6 +103,9 @@ impl OnlineSearchBackend for PlatformOnlineSearchBackend {
                 }
                 "kugou" => {
                     platforms::kugou::search::search_songs(&separator, keyword, page, limit).await?
+                }
+                "migu" => {
+                    platforms::migu::search::search_songs(&separator, keyword, page, limit).await?
                 }
                 _ => return Err("不支持的平台".to_string()),
             };
@@ -312,9 +317,151 @@ impl DownloadProgressSink for FnOsProgress {
     }
 }
 
+/// 融合「原生直连解密（含酷我免登录母带 + 已登录会员平台）」与「自定义音源（洛雪 JS / 第三方 HTTP API）」的复合取链器。
+pub struct CompositeLinkProvider {
+    native: Arc<PlatformDownloadLinkProvider>,
+    native_qq_queue: Arc<hotdownloader_core::download::queue::QueueControl>,
+    custom_sources: Arc<CustomSourceStore>,
+    registry: Arc<TrackRegistry>,
+    env: Arc<FnOsEnvironment>,
+    qq_store: Arc<FileLoginStore>,
+    netease_store: Arc<platforms::netease::login::Store>,
+    kugou_store: Arc<platforms::kugou::login::Store>,
+}
+
+impl CompositeLinkProvider {
+    fn is_native_ready(&self, platform: Platform) -> bool {
+        match platform {
+            Platform::Kuwo => true,
+            Platform::QqMusic => self
+                .qq_store
+                .load()
+                .map(|v| {
+                    !v["loginUin"].as_str().unwrap_or("").trim().is_empty()
+                        && !v["authst"].as_str().unwrap_or("").trim().is_empty()
+                })
+                .unwrap_or(false),
+            Platform::Netease => self
+                .netease_store
+                .cookie()
+                .map(|c| c.contains("MUSIC_U="))
+                .unwrap_or(false),
+            Platform::Kugou => self
+                .kugou_store
+                .request_params()
+                .map(|v| {
+                    let uid = v["userid"]
+                        .as_str()
+                        .map(str::to_string)
+                        .or_else(|| v["userid"].as_u64().map(|n| n.to_string()))
+                        .unwrap_or_default();
+                    let tok = v["token"].as_str().unwrap_or("");
+                    !uid.is_empty() && uid != "0" && !tok.is_empty()
+                })
+                .unwrap_or(false),
+            Platform::Migu => false,
+        }
+    }
+
+    async fn fetch_native(
+        &self,
+        platform: Platform,
+        song_mid: &str,
+        filename: &str,
+    ) -> Result<(String, String), String> {
+        if platform == Platform::QqMusic {
+            self.native_qq_queue
+                .fetch(song_mid, || self.native.fetch(platform, song_mid, filename))
+                .await
+        } else {
+            self.native.fetch(platform, song_mid, filename).await
+        }
+    }
+}
+
+impl DownloadLinkProvider for CompositeLinkProvider {
+    fn fetch<'a>(
+        &'a self,
+        platform: Platform,
+        song_mid: &'a str,
+        filename: &'a str,
+    ) -> BoxFuture<'a, Result<(String, String), String>> {
+        Box::pin(async move {
+            let plat_str = match platform {
+                Platform::Kuwo => "kuwo",
+                Platform::QqMusic => "qqmusic",
+                Platform::Netease => "netease",
+                Platform::Kugou => "kugou",
+                Platform::Migu => "migu",
+            };
+            let has_custom = self.custom_sources.has_enabled_source_for_platform(plat_str);
+            if !has_custom {
+                return self.fetch_native(platform, song_mid, filename).await;
+            }
+
+            let guid = make_disguised_guid(plat_str, song_mid);
+            let hint = self.registry.get(&guid);
+            let native_ready = self.is_native_ready(platform);
+            let custom_first = self.env.get().custom_source_priority == "custom_first";
+
+            // 1. 该平台未登录官方账号（如通过洛雪/第三方音源免登录解锁的 QQ / 网易云 / 酷狗 / 咪咕）
+            if !native_ready {
+                return match self
+                    .custom_sources
+                    .resolve_music_url(platform, song_mid, filename, hint.as_ref())
+                    .await
+                {
+                    Ok(link) => Ok(link),
+                    Err(custom_err) => {
+                        // 仅当最低档 128k 自定义音源也失败时，尝试一次原生免登录兜底（如酷狗移动端 128k / 咪咕 PQ）
+                        let is_128_fallback = filename.contains("128") || filename.ends_with("_standard.mp3");
+                        if is_128_fallback {
+                            if let Ok(link) = self.fetch_native(platform, song_mid, filename).await {
+                                return Ok(link);
+                            }
+                        }
+                        Err(sanitize_fallback_safe_error(&custom_err))
+                    }
+                };
+            }
+
+            // 2. 该平台同时具备原生直连能力与自定义音源：按用户配置的优先级调用并双向互补回退
+            if custom_first {
+                match self
+                    .custom_sources
+                    .resolve_music_url(platform, song_mid, filename, hint.as_ref())
+                    .await
+                {
+                    Ok(link) => Ok(link),
+                    Err(custom_err) => match self.fetch_native(platform, song_mid, filename).await {
+                        Ok(link) => Ok(link),
+                        Err(native_err) => Err(sanitize_fallback_safe_error(&format!(
+                            "{custom_err}；原生回退: {native_err}"
+                        ))),
+                    },
+                }
+            } else {
+                match self.fetch_native(platform, song_mid, filename).await {
+                    Ok(link) => Ok(link),
+                    Err(native_err) => match self
+                        .custom_sources
+                        .resolve_music_url(platform, song_mid, filename, hint.as_ref())
+                        .await
+                    {
+                        Ok(link) => Ok(link),
+                        Err(custom_err) => Err(sanitize_fallback_safe_error(&format!(
+                            "{native_err}；自定义音源: {custom_err}"
+                        ))),
+                    },
+                }
+            }
+        })
+    }
+}
+
 struct FnOsRunner {
     env: Arc<FnOsEnvironment>,
-    links: Arc<PlatformDownloadLinkProvider>,
+    links: Arc<CompositeLinkProvider>,
     progress: Arc<FnOsProgress>,
 }
 
@@ -372,7 +519,9 @@ pub struct AppRuntime {
     pub upstream: Arc<UpstreamClient>,
     pub tasks: Arc<TaskState>,
     pub engine: DownloadEngine,
-    pub links: Arc<PlatformDownloadLinkProvider>,
+    pub links: Arc<CompositeLinkProvider>,
+    pub custom_sources: Arc<CustomSourceStore>,
+    pub updater: Arc<UpdateChecker>,
     pub qq_store: Arc<FileLoginStore>,
     pub netease_store: Arc<platforms::netease::login::Store>,
     pub kugou_store: Arc<platforms::kugou::login::Store>,
@@ -421,13 +570,32 @@ impl AppRuntime {
             data_dir.join("kugou-credentials.json"),
         ));
 
+        let http_client = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(45))
+            .build()
+            .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
+
+        let custom_sources = CustomSourceStore::load(&data_dir, http_client.clone());
+        let updater = Arc::new(UpdateChecker::from_env());
+
         let queue = Arc::new(hotdownloader_core::download::queue::QueueControl::default());
-        let links = Arc::new(
+        let native_links = Arc::new(
             PlatformDownloadLinkProvider::from_credentials_file(qq_cred_path)
-                .with_queue_control(queue.clone())
                 .with_netease_store(netease_store.clone())
                 .with_kugou_store(kugou_store.clone()),
         );
+        let links = Arc::new(CompositeLinkProvider {
+            native: native_links,
+            native_qq_queue: queue.clone(),
+            custom_sources: custom_sources.clone(),
+            registry: registry.clone(),
+            env: env.clone(),
+            qq_store: qq_store.clone(),
+            netease_store: netease_store.clone(),
+            kugou_store: kugou_store.clone(),
+        });
 
         let progress = Arc::new(FnOsProgress {
             tasks: tasks.clone(),
@@ -453,13 +621,6 @@ impl AppRuntime {
             engine_bg.run_scheduler().await;
         });
 
-        let http_client = reqwest::Client::builder()
-            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(45))
-            .build()
-            .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
-
         let rt = Arc::new(Self {
             data_dir,
             stream_cache_dir,
@@ -470,6 +631,8 @@ impl AppRuntime {
             tasks,
             engine,
             links,
+            custom_sources,
+            updater,
             qq_store,
             netease_store,
             kugou_store,
@@ -490,16 +653,29 @@ impl AppRuntime {
         Ok(rt)
     }
 
-    /// 根据当前平台认证状态同步修正配置：
-    /// - 搜索音源默认酷我，其他三家未认证登录时自动从已启用列表中移除；
+    /// 判断指定平台是否可用于搜索与播放下载（酷我默认可用、或已完成官方登录认证、或已被启用的自定义音源覆盖）。
+    pub fn is_platform_search_available(&self, platform: &str) -> bool {
+        platform == "kuwo"
+            || self.is_platform_logged_in_fast(platform)
+            || self.custom_sources.has_enabled_source_for_platform(platform)
+    }
+
+    /// 自定义音源变更后同步刷新启用音源列表与试听/搜索缓存。
+    pub fn on_custom_sources_changed(&self) -> FnOsSettings {
+        self.playback_url_cache.write().unwrap().clear();
+        self.clear_search_pools();
+        self.sync_settings_with_auth()
+    }
+
+    /// 根据当前平台认证状态与自定义音源覆盖同步修正配置：
+    /// - 搜索音源默认酷我，其他平台既未认证登录也无启用自定义音源覆盖时自动从已启用列表中移除；
     /// - 每日推荐仅允许已认证登录的网易云 / QQ音乐 / 酷狗，未认证时重置为空。
     pub fn sync_settings_with_auth(&self) -> FnOsSettings {
         let cur = self.env.get();
         let mut next = cur.clone();
 
         next.enabled_platforms.retain(|p| {
-            SUPPORTED_PLATFORMS.contains(&p.as_str())
-                && (p == "kuwo" || self.is_platform_logged_in_fast(p))
+            SUPPORTED_PLATFORMS.contains(&p.as_str()) && self.is_platform_search_available(p)
         });
         if next.enabled_platforms.is_empty() {
             next.enabled_platforms = vec!["kuwo".to_string()];
@@ -540,9 +716,9 @@ impl AppRuntime {
             return Err("请至少勾选 1 个搜索音源".into());
         }
         for p in &dedup {
-            if p != "kuwo" && !self.is_platform_logged_in_fast(p) {
+            if !self.is_platform_search_available(p) {
                 return Err(format!(
-                    "{}尚未认证登录，请先在「音源认证」中登录后再启用",
+                    "{}尚未认证登录且无可用自定义音源，请先在「音源认证」登录或在「自定义音源」导入对应音源后再启用",
                     platform_cn_name(p)
                 ));
             }
@@ -704,13 +880,13 @@ impl AppRuntime {
         }
     }
 
-    /// 返回当前实际生效的搜索音源列表（选几个搜几个，且非酷我音源需处于已认证登录态）。
+    /// 返回当前实际生效的搜索音源列表（选几个搜几个，支持酷我、已认证平台以及被自定义音源解锁的平台）。
     pub fn effective_search_platforms(&self) -> Vec<String> {
         let settings = self.env.get();
         let list: Vec<String> = settings
             .enabled_platforms
             .into_iter()
-            .filter(|p| p == "kuwo" || self.is_platform_logged_in_fast(p))
+            .filter(|p| self.is_platform_search_available(p))
             .collect();
         if list.is_empty() {
             vec!["kuwo".to_string()]
@@ -839,6 +1015,37 @@ impl AppRuntime {
         self.search_pools.lock().unwrap().clear();
     }
 
+    /// 供「自定义音源测速验证」直接按单一平台拉取少量候选曲目（不受该音源当前是否全局启用限制）。
+    pub async fn search_single_platform_raw(
+        &self,
+        platform: &str,
+        keyword: &str,
+        limit: u32,
+    ) -> Result<Vec<OnlineTrackEntry>, String> {
+        let backend = self.search_backend.read().unwrap().clone();
+        let sep = self.env.get().artist_separator;
+        let cookie = self.netease_store.cookie().unwrap_or_default();
+        let page = tokio::time::timeout(
+            Duration::from_secs(8),
+            backend.search_page(
+                platform.to_string(),
+                sep,
+                keyword.to_string(),
+                1,
+                limit.clamp(1, 20),
+                cookie,
+            ),
+        )
+        .await
+        .map_err(|_| "搜索响应超时".to_string())??;
+        let entries: Vec<OnlineTrackEntry> = page
+            .songs
+            .iter()
+            .filter_map(|s| entry_from_core_song(platform, s))
+            .collect();
+        Ok(self.registry.upsert_many(entries))
+    }
+
     /// 按全局偏移 `[offset .. offset + limit)` 增量拉取在线曲目池（跨页前缀稳定、零重复、自动补齐过滤空缺）。
     pub async fn search_online_window(
         &self,
@@ -866,9 +1073,9 @@ impl AppRuntime {
             if !SUPPORTED_PLATFORMS.contains(&p) {
                 return Err(OnlineSearchError::BadRequest("不支持的音源平台".into()));
             }
-            if p != "kuwo" && !self.is_platform_logged_in_fast(p) {
+            if !self.is_platform_search_available(p) {
                 return Err(OnlineSearchError::BadRequest(
-                    "该音源尚未认证登录，请先在「音源认证」中完成登录".into(),
+                    "该音源尚未认证登录且无可用自定义音源，请先完成认证或导入自定义音源".into(),
                 ));
             }
             vec![p.to_string()]
@@ -1256,10 +1463,11 @@ impl AppRuntime {
                 "qqmusic" => platforms::qqmusic::lyrics::get_lyric_by_id(entry.song_id).await,
                 "netease" => platforms::netease::lyrics::get_lyric_by_id(entry.song_id).await,
                 "kugou" => platforms::kugou::lyrics::get_lyric(&entry.song_mid).await,
+                "migu" => platforms::migu::lyrics::get_lyric_by_copyright_id(&entry.song_mid).await,
                 _ => Err("不支持的平台".into()),
             }
         };
-        let lyric_text = match tokio::time::timeout(Duration::from_secs(8), fut).await {
+        let mut lyric_text = match tokio::time::timeout(Duration::from_secs(8), fut).await {
             Ok(Ok(data)) => data
                 .lrc
                 .or(data.elrc)
@@ -1267,6 +1475,11 @@ impl AppRuntime {
                 .unwrap_or_default(),
             _ => String::new(),
         };
+        if lyric_text.trim().is_empty() {
+            if let Some(custom_lrc) = self.custom_sources.resolve_lyric_fallback(entry).await {
+                lyric_text = custom_lrc;
+            }
+        }
         if !lyric_text.is_empty() {
             let mut guard = self.lyric_cache.write().unwrap();
             if guard.len() >= LYRIC_CACHE_MAX {
@@ -1286,14 +1499,21 @@ impl AppRuntime {
         }
 
         let mut cover_url = entry.cover_url.clone();
-        if cover_url.is_empty() && entry.song_id > 0 {
-            if entry.platform == "kuwo" {
-                if let Ok(u) = platforms::kuwo::cover::fetch_cover(entry.song_id).await {
-                    cover_url = u;
+        if cover_url.is_empty() {
+            if entry.song_id > 0 {
+                if entry.platform == "kuwo" {
+                    if let Ok(u) = platforms::kuwo::cover::fetch_cover(entry.song_id).await {
+                        cover_url = u;
+                    }
+                } else if entry.platform == "netease" {
+                    let cookie = self.netease_store.cookie().unwrap_or_default();
+                    if let Ok(u) = platforms::netease::cover::fetch_cover(entry.song_id, &cookie).await {
+                        cover_url = u;
+                    }
                 }
-            } else if entry.platform == "netease" {
-                let cookie = self.netease_store.cookie().unwrap_or_default();
-                if let Ok(u) = platforms::netease::cover::fetch_cover(entry.song_id, &cookie).await {
+            }
+            if cover_url.is_empty() {
+                if let Some(u) = self.custom_sources.resolve_pic_fallback(entry).await {
                     cover_url = u;
                 }
             }

@@ -139,6 +139,10 @@ pub async fn prepare_assets(
             Platform::Kuwo => {
                 crate::platforms::kuwo::lyrics::get_lyric_tracks(context.song_id).await
             }
+            Platform::Migu => {
+                crate::platforms::migu::lyrics::get_lyric_tracks(&context.song_mid, translation)
+                    .await
+            }
         }
     })
     .await
