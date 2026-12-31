@@ -1616,3 +1616,366 @@ async fn search_file_size_metadata_filter_toggle_and_custom_mb_work() {
 
     let _ = std::fs::remove_dir_all(tmp_root);
 }
+
+#[tokio::test]
+async fn custom_source_download_adapts_lossy_fallback_chunked_eof_and_failed_task_reenqueue() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const SILENT_MP3: &[u8] =
+        include_bytes!("../../../libs/um_crypto/um_audio/src/__fixtures__/ffmpeg_silent.mp3");
+
+    let tmp_root =
+        std::env::temp_dir().join(format!("hotmusic_custom_dl_{:x}", rand::random::<u64>()));
+    let data_dir = tmp_root.join("data");
+    let save_dir = tmp_root.join("music_lib");
+    std::fs::create_dir_all(&save_dir).unwrap();
+
+    // 启动模拟第三方自定义音源网关 + 音频分块流服务器：
+    // - should_fail=true 时所有请求返回 503，模拟首次下载失败；
+    // - should_fail=false 时：
+    //   1) flac 请求返回无扩展名网关地址 /audio/flac_gate，但响应头 Content-Type: audio/mpeg（伪无损有损流），应触发自动降级至 320kmp3 且不残留 0 字节 .flac；
+    //   2) 320k 请求返回无 Content-Length 的 Transfer-Encoding: chunked 真实 MP3 流（体积仅 8.5 KB，远小于元数据标称 11 MB），且校验下载请求未携带异站 y.qq.com Referer。
+    let should_fail = Arc::new(AtomicBool::new(true));
+    let audio_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let audio_addr = audio_listener.local_addr().unwrap();
+    let fail_flag = should_fail.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = audio_listener.accept().await else {
+                break;
+            };
+            let fail_c = fail_flag.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    let Ok(n) = stream.read(&mut tmp).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let req_str = String::from_utf8_lossy(&buf);
+                let first_line = req_str.lines().next().unwrap_or("");
+
+                if fail_c.load(Ordering::SeqCst) {
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                        .await;
+                    return;
+                }
+
+                if first_line.contains("GET /resolve") {
+                    let url = if first_line.contains("mid=wy_cross_m4a_002") {
+                        format!("http://{audio_addr}/audio/m4a_container?token=m4a")
+                    } else if first_line.contains("q=flac") {
+                        format!("http://{audio_addr}/audio/flac_gate?token=abc")
+                    } else {
+                        format!("http://{audio_addr}/audio/chunked_stream?token=def")
+                    };
+                    let body = format!(r#"{{"url":"{url}"}}"#);
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                } else if first_line.contains("GET /audio/m4a_container") {
+                    let fake_m4a = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A mp42isom";
+                    let hdr = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: audio/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        fake_m4a.len()
+                    );
+                    let _ = stream.write_all(hdr.as_bytes()).await;
+                    let _ = stream.write_all(fake_m4a).await;
+                } else if first_line.contains("GET /audio/flac_gate") {
+                    // 第三方源域名不应收到硬编码的 https://y.qq.com Referer
+                    assert!(
+                        !req_str.to_ascii_lowercase().contains("referer: https://y.qq.com"),
+                        "unexpected foreign QQ referer: {req_str}"
+                    );
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: 16\r\nConnection: close\r\n\r\nID3\x04\x00\x00\x00\x00\x00\x00000000")
+                        .await;
+                } else if first_line.contains("GET /audio/chunked_stream") {
+                    assert!(
+                        !req_str.to_ascii_lowercase().contains("referer: https://y.qq.com"),
+                        "unexpected foreign QQ referer: {req_str}"
+                    );
+                    assert!(
+                        req_str.contains("Mozilla/5.0"),
+                        "expected browser User-Agent: {req_str}"
+                    );
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+                        .await;
+                    for part in SILENT_MP3.chunks(2048) {
+                        let hdr = format!("{:X}\r\n", part.len());
+                        let _ = stream.write_all(hdr.as_bytes()).await;
+                        let _ = stream.write_all(part).await;
+                        let _ = stream.write_all(b"\r\n").await;
+                    }
+                    let _ = stream.write_all(b"0\r\n\r\n").await;
+                }
+            });
+        }
+    });
+
+    let upstream_addr = spawn_mock_trim_music().await;
+    let upstream = Arc::new(UpstreamClient::new(Some(UpstreamEndpoint::Tcp(upstream_addr))));
+    let runtime = AppRuntime::start(data_dir, upstream).unwrap();
+
+    // 注入离线网易云搜索结果（模拟《我的一个道姑朋友》51.5 MB FLAC + 11 MB 320k MP3；id=0 使官方歌词快速走离线自定义音源兜底）
+    struct NeteaseCustomTrackStub;
+    impl OnlineSearchBackend for NeteaseCustomTrackStub {
+        fn search_page(
+            &self,
+            _platform: String,
+            _separator: String,
+            _keyword: String,
+            _page: u32,
+            _limit: u32,
+            _netease_cookie: String,
+        ) -> BoxFuture<'static, Result<RawPlatformSearchPage, String>> {
+            Box::pin(async move {
+                Ok(RawPlatformSearchPage {
+                    songs: vec![
+                        json!({
+                            "mid": "wy_synthetic_1367452194",
+                            "id": 0,
+                            "title": "我的一个道姑朋友",
+                            "artist": "双笙",
+                            "album": "我的一个道姑朋友",
+                            "duration": 284,
+                            "qualities": [
+                                { "quality": "flac", "filename": "wy_synthetic_1367452194_lossless.flac", "size": 53_966_376u64 },
+                                { "quality": "320kmp3", "filename": "wy_synthetic_1367452194_exhigh.mp3", "size": 11_366_444u64 }
+                            ]
+                        }),
+                        json!({
+                            "mid": "wy_cross_m4a_002",
+                            "id": 0,
+                            "title": "跨格式容器测试曲",
+                            "artist": "双笙",
+                            "album": "测试集",
+                            "duration": 200,
+                            "qualities": [
+                                { "quality": "320kmp3", "filename": "wy_cross_m4a_002_exhigh.mp3", "size": 8_000_000u64 }
+                            ]
+                        }),
+                    ],
+                    has_more: false,
+                    total: Some(2),
+                })
+            })
+        }
+    }
+    runtime.set_search_backend(Arc::new(NeteaseCustomTrackStub));
+
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap().to_string();
+    let rt_p = runtime.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = proxy_listener.accept().await else { break };
+            let rt_c = rt_p.clone();
+            tokio::spawn(async move {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(s), service_fn(move |r| handle_proxy_request(r, rt_c.clone())))
+                    .await;
+            });
+        }
+    });
+
+    let admin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin_addr = admin_listener.local_addr().unwrap().to_string();
+    let rt_a = runtime.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = admin_listener.accept().await else { break };
+            let rt_c = rt_a.clone();
+            tokio::spawn(async move {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(s), service_fn(move |r| handle_admin_request(r, rt_c.clone())))
+                    .await;
+            });
+        }
+    });
+
+    // 导入支持 wy (musicUrl + lyric) 的洛雪自定义音源，并启用 netease 搜索与保存目录
+    let lx_script = format!(
+        r#"/**
+ * @name 网易云自定义适配测试源
+ * @version 1.0.0
+ */
+const {{ EVENT_NAMES, request, on, send }} = globalThis.lx;
+on(EVENT_NAMES.request, ({{ source, action, info }}) => {{
+  if (action === "lyric") {{
+    return Promise.resolve({{ lyric: "[00:00.00]而你撑伞拥我入怀中\n", tlyric: "" }});
+  }}
+  return new Promise((resolve, reject) => {{
+    request("http://{audio_addr}/resolve?src=" + source + "&mid=" + info.musicInfo.songmid + "&q=" + info.type, {{ timeout: 4000 }}, (err, resp) => {{
+      if (err) return reject(err);
+      if (resp.statusCode !== 200 || !resp.body || !resp.body.url) return reject(new Error("upstream 503"));
+      resolve(resp.body.url);
+    }});
+  }});
+}});
+send(EVENT_NAMES.inited, {{
+  status: true,
+  sources: {{
+    wy: {{ name: "网易云", type: "music", actions: ["musicUrl", "lyric"], qualitys: ["128k", "320k", "flac"] }}
+  }}
+}});
+"#
+    );
+
+    let (st_imp, _) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/custom-sources/import-lx",
+        Some(json!({ "script": lx_script })),
+        None,
+    )
+    .await;
+    assert_eq!(st_imp, StatusCode::OK);
+
+    let mut cfg = runtime.env.get();
+    cfg.save_dir = save_dir.to_string_lossy().to_string();
+    cfg.enabled_platforms = vec!["netease".to_string()];
+    cfg.clear_after_download = true;
+    let (st_cfg, _) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(serde_json::to_value(&cfg).unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(st_cfg, StatusCode::OK);
+
+    // 搜索并将歌曲注册到 TrackRegistry
+    let (_, srch) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/test/search",
+        Some(json!({ "keyword": "我的一个道姑朋友", "page": 1, "pageSize": 10 })),
+        None,
+    )
+    .await;
+    let track_guid = srch["tracks"][0]["guid"].as_str().unwrap().to_string();
+    let cross_m4a_guid = srch["tracks"][1]["guid"].as_str().unwrap().to_string();
+
+    // 阶段 1：上游 503 故障时投递至「⬇ 下载无损到曲库」，任务应进入 Error 状态
+    let (st_add1, _) = send_http(
+        &proxy_addr,
+        Method::POST,
+        "/music/api/v1/playlist/add-track",
+        Some(json!({
+            "playlistGUID": DOWNLOAD_PLAYLIST_GUID,
+            "trackGUIDs": [track_guid]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st_add1, StatusCode::OK);
+
+    let deadline1 = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut saw_error = false;
+    while std::time::Instant::now() < deadline1 {
+        let (_, tasks_res) = send_http(&admin_addr, Method::GET, "/app/hotmusic-fnos/api/tasks", None, None).await;
+        if let Some(arr) = tasks_res["tasks"].as_array() {
+            if arr.iter().any(|t| t["status"].as_str() == Some("error")) {
+                saw_error = true;
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    }
+    assert!(saw_error, "首次上游 503 应记录为 error 任务");
+
+    // 阶段 2：恢复音源服务后，用户在飞牛音乐再次将同一首歌投递到「⬇ 下载无损到曲库」：
+    // - 应自动清理旧 Error 记录并重新发起下载（不再被旧失败记录锁死）；
+    // - flac 伪无损流（Content-Type: audio/mpeg）自动降级到 320kmp3 且不残留 0 字节 .flac；
+    // - 320kmp3 无 Content-Length 的 chunked 流正常完成，并通过自定义源 lyric 兜底写入标签；
+    // - 下载完成后自动移出「⬇ 下载无损到曲库」虚拟歌单。
+    should_fail.store(false, Ordering::SeqCst);
+
+    let (st_add2, _) = send_http(
+        &proxy_addr,
+        Method::POST,
+        "/music/api/v1/playlist/add-track",
+        Some(json!({
+            "playlistGUID": DOWNLOAD_PLAYLIST_GUID,
+            "trackGUIDs": [track_guid]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st_add2, StatusCode::OK);
+
+    let expected_mp3 = save_dir.join("我的一个道姑朋友 - 双笙.mp3");
+    let unexpected_flac = save_dir.join("我的一个道姑朋友 - 双笙.flac");
+    let deadline2 = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut finished = false;
+    while std::time::Instant::now() < deadline2 {
+        if let Some(reg_entry) = runtime.registry.get(&track_guid) {
+            if reg_entry.saved_path.is_some() && expected_mp3.is_file() {
+                finished = true;
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert!(finished, "再次投递后应自动重试并完成降级落盘");
+    assert!(!unexpected_flac.exists(), "伪无损降级后不应残留 0 字节 .flac 占位文件");
+    assert!(std::fs::metadata(&expected_mp3).unwrap().len() >= SILENT_MP3.len() as u64);
+
+    // 校验飞牛「⬇ 下载无损到曲库」歌单已同步自动清空该曲目
+    let (_, dl_pl) = send_http(
+        &proxy_addr,
+        Method::GET,
+        &format!("/music/api/v1/track/playlist-detail/list?playlistGUID={DOWNLOAD_PLAYLIST_GUID}&page=1&size=-1"),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(dl_pl["data"]["total"], 0);
+
+    // 阶段 3：验证 320kmp3 请求实际返回 ftypM4A 容器魔数时，落盘文件自动从 .mp3 修正为 .m4a
+    let mut cfg_no_meta = runtime.env.get();
+    cfg_no_meta.write_metadata = false;
+    let _ = runtime.update_settings(cfg_no_meta).unwrap();
+
+    let (st_add3, _) = send_http(
+        &proxy_addr,
+        Method::POST,
+        "/music/api/v1/playlist/add-track",
+        Some(json!({
+            "playlistGUID": DOWNLOAD_PLAYLIST_GUID,
+            "trackGUIDs": [cross_m4a_guid]
+        })),
+        None,
+    )
+    .await;
+    assert_eq!(st_add3, StatusCode::OK);
+
+    let expected_m4a = save_dir.join("跨格式容器测试曲 - 双笙.m4a");
+    let unexpected_mp3 = save_dir.join("跨格式容器测试曲 - 双笙.mp3");
+    let deadline3 = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut m4a_done = false;
+    while std::time::Instant::now() < deadline3 {
+        if expected_m4a.is_file() {
+            m4a_done = true;
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    }
+    assert!(m4a_done, "跨格式 M4A 容器魔数应自动修正落盘后缀为 .m4a");
+    assert!(!unexpected_mp3.exists(), "修正后缀后不应残留错误后缀的 .mp3 文件");
+
+    let _ = std::fs::remove_dir_all(tmp_root);
+}

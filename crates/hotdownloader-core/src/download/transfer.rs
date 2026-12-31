@@ -5,11 +5,13 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use futures_util::StreamExt;
-use reqwest::header::{CONTENT_LENGTH, CONTENT_RANGE, RANGE};
+use reqwest::header::{CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE};
 
 use crate::download::decryption::{self, DecryptContext};
 use crate::download::engine::TaskController;
 use crate::download::ports::DownloadProgressSink;
+
+const DOWNLOAD_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 /// 下载专用客户端不设置总超时，大文件只限制连接和单次读取等待时间。
 static DOWNLOAD_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
@@ -17,12 +19,36 @@ static DOWNLOAD_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 fn download_client() -> &'static reqwest::Client {
     DOWNLOAD_CLIENT.get_or_init(|| {
         reqwest::Client::builder()
-            .user_agent("HotDownloader/1.0")
+            .user_agent(DOWNLOAD_USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
-            .read_timeout(Duration::from_secs(300))
+            .read_timeout(Duration::from_secs(120))
             .build()
             .expect("Failed to create download HTTP client")
     })
+}
+
+/// 按音频直链所属域名匹配对应平台 Referer；第三方自定义音源域名不发送异站 Referer 以免触发防盗链 403。
+pub fn referer_for_download_url(url: &str) -> Option<&'static str> {
+    let host = reqwest::Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))?;
+    if host == "qq.com" || host.ends_with(".qq.com") || host.ends_with(".gtimg.cn") {
+        Some("https://y.qq.com/")
+    } else if host == "163.com"
+        || host.ends_with(".163.com")
+        || host == "126.net"
+        || host.ends_with(".126.net")
+    {
+        Some("https://music.163.com/")
+    } else if host == "migu.cn" || host.ends_with(".migu.cn") {
+        Some("https://music.migu.cn/")
+    } else if host == "kuwo.cn" || host.ends_with(".kuwo.cn") {
+        Some("https://www.kuwo.cn/")
+    } else if host == "kugou.com" || host.ends_with(".kugou.com") {
+        Some("https://www.kugou.com/")
+    } else {
+        None
+    }
 }
 
 /// 使用当前已写入字节数请求 HTTP Range；临时请求错误最多尝试三次。
@@ -34,9 +60,10 @@ pub async fn request_download_response(
 ) -> Result<reqwest::Response, reqwest::Error> {
     let mut attempt = 0;
     loop {
-        let mut request = download_client()
-            .get(url)
-            .header("Referer", "https://y.qq.com");
+        let mut request = download_client().get(url);
+        if let Some(referer) = referer_for_download_url(url) {
+            request = request.header("Referer", referer);
+        }
         if downloaded > 0 {
             request = request.header(RANGE, format!("bytes={downloaded}-"));
         }
@@ -108,6 +135,7 @@ pub async fn write_response_stream<W: Write + Send>(
         progress_sink,
         task_id,
     } = context;
+    let exact_total = response_reported_total(&response);
     let mut stream = response.bytes_stream();
     let mut last_report = Instant::now();
     let mut last_downloaded = *downloaded;
@@ -138,9 +166,19 @@ pub async fn write_response_stream<W: Write + Send>(
                 );
             }
             None => {
-                // 正常 EOF 只有在文件大小未知或达到预期大小时才算完成。
-                // 已知大小却提前结束时重新请求 Range，防止任务永远留在下载中。
-                if total > 0 && *downloaded < total {
+                // 当响应头明确声明了 Content-Length / Content-Range 时，严格按真实总字节数判定是否提前断流；
+                // 若第三方自定义音源采用无 Content-Length 的 chunked 流，其实际字节数可能与搜索平台预估的 fallback_size 不同，
+                // 只要成功接收到非空音频数据即以 chunked 正常 EOF 为准。
+                if let Some(expected) = exact_total {
+                    if *downloaded < expected {
+                        return retry_or_fail(
+                            stream_retries,
+                            progress_sink,
+                            task_id,
+                            "下载流提前结束，请重试",
+                        );
+                    }
+                } else if *downloaded == 0 && total > 0 {
                     return retry_or_fail(
                         stream_retries,
                         progress_sink,
@@ -177,8 +215,10 @@ pub async fn write_response_stream<W: Write + Send>(
             last_downloaded = *downloaded;
         }
 
-        if total > 0 && *downloaded >= total {
-            return flush_completed(writer, progress_sink, task_id);
+        if let Some(expected) = exact_total {
+            if *downloaded >= expected {
+                return flush_completed(writer, progress_sink, task_id);
+            }
         }
     }
 }
@@ -212,6 +252,126 @@ fn flush_completed<W: Write>(
     } else {
         StreamOutcome::Completed
     }
+}
+
+/// 提取 HTTP 响应头真实声明的文件总长度（缺失时返回 `None`，与元数据预估 `fallback_size` 区分）。
+pub fn response_reported_total(response: &reqwest::Response) -> Option<u64> {
+    let content_range = response
+        .headers()
+        .get(CONTENT_RANGE)
+        .and_then(|value| value.to_str().ok());
+    let content_length = response
+        .headers()
+        .get(CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok());
+    if let Some(range) = content_range {
+        range
+            .rsplit('/')
+            .next()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|size| *size > 0)
+    } else {
+        content_length
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|size| *size > 0)
+    }
+}
+
+/// 校验 HTTP 200/206 响应是否为有效音频流：
+/// - 拦截伪装成 200 OK 的 HTML / JSON / 纯文本错误页或 404 跳转页；
+/// - 当请求无损档位（非加密源）时，拦截第三方音源通过 302 重定向或网关静默返回的有损音频流，以便触发自动降级。
+pub fn validate_audio_http_response(
+    response: &reqwest::Response,
+    expected_lossless: bool,
+    is_encrypted: bool,
+) -> Result<(), String> {
+    let final_url = response.url();
+    let lower_full = final_url.as_str().to_ascii_lowercase();
+    if lower_full.contains("music.163.com/404") {
+        return Err("音源链接重定向至 404 无效页面".into());
+    }
+
+    let base_ct = response
+        .headers()
+        .get(CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(';').next())
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+
+    if matches!(
+        base_ct.as_str(),
+        "text/html"
+            | "application/json"
+            | "text/plain"
+            | "application/xml"
+            | "text/xml"
+            | "application/javascript"
+    ) {
+        return Err(format!("音源返回了非音频错误响应 ({base_ct})"));
+    }
+
+    if expected_lossless && !is_encrypted {
+        if matches!(
+            base_ct.as_str(),
+            "audio/mpeg"
+                | "audio/mp3"
+                | "audio/mp4"
+                | "audio/x-m4a"
+                | "audio/m4a"
+                | "audio/aac"
+                | "audio/aacp"
+                | "audio/ogg"
+                | "audio/vorbis"
+                | "audio/opus"
+        ) {
+            return Err(format!(
+                "音源实际返回了有损音频流 ({base_ct})，与所选无损音质不符"
+            ));
+        }
+
+        let lower_path = final_url.path().to_ascii_lowercase();
+        let path_lossy = [".mp3", ".m4a", ".aac", ".ogg", ".oga", ".wma"]
+            .iter()
+            .any(|ext| lower_path.ends_with(ext));
+        let query_lossy = final_url
+            .query()
+            .map(|q| {
+                let lq = q.to_ascii_lowercase();
+                let has_lossless = ["format$flac", "format=flac", ".flac", "ext=flac", ".wav", ".ape"]
+                    .iter()
+                    .any(|m| lq.contains(m));
+                !has_lossless
+                    && [
+                        "format$mp3",
+                        "format=mp3",
+                        "ext=mp3",
+                        "type=mp3",
+                        ".mp3",
+                        "format$m4a",
+                        "format=m4a",
+                        "ext=m4a",
+                        "type=m4a",
+                        ".m4a",
+                        "format$aac",
+                        "format=aac",
+                        "ext=aac",
+                        ".aac",
+                        "format$ogg",
+                        "format=ogg",
+                        "ext=ogg",
+                        ".ogg",
+                    ]
+                    .iter()
+                    .any(|m| lq.contains(m))
+            })
+            .unwrap_or(false);
+        if path_lossy || query_lossy {
+            return Err("音源重定向至有损格式直链，与所选无损音质不符".into());
+        }
+    }
+
+    Ok(())
 }
 
 /// 从真实 HTTP 响应提取状态与头部，判断续传是否安全。
@@ -364,5 +524,29 @@ mod tests {
         );
         assert_eq!(retries, 2);
         assert_eq!(sink.errors.lock().unwrap().as_slice(), ["断流"]);
+    }
+
+    #[test]
+    fn referer_matches_platform_domain_and_omits_foreign_referer_for_third_party_sources() {
+        assert_eq!(
+            super::referer_for_download_url("https://isure6.stream.qqmusic.qq.com/F0M0.mflac"),
+            Some("https://y.qq.com/")
+        );
+        assert_eq!(
+            super::referer_for_download_url("http://m801.music.126.net/audio/test.flac"),
+            Some("https://music.163.com/")
+        );
+        assert_eq!(
+            super::referer_for_download_url("https://freetyst.nf.migu.cn/public/test.flac"),
+            Some("https://music.migu.cn/")
+        );
+        assert_eq!(
+            super::referer_for_download_url("https://er.sycdn.kuwo.cn/resource/test.flac"),
+            Some("https://www.kuwo.cn/")
+        );
+        assert_eq!(
+            super::referer_for_download_url("https://cdn.custom-lx-source.example/stream?id=1"),
+            None
+        );
     }
 }

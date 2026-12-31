@@ -10,7 +10,9 @@ use futures_util::future::BoxFuture;
 use futures_util::StreamExt;
 use hotdownloader_core::adapters::local::download_file::LocalDownloadFileOpener;
 use hotdownloader_core::adapters::local::file_deleter::LocalFileDeleter;
-use hotdownloader_core::adapters::local::postprocess::LocalDownloadPostprocessor;
+use hotdownloader_core::adapters::local::postprocess::{
+    write_audio_metadata, write_local_cover, LocalDownloadPostprocessor,
+};
 use hotdownloader_core::adapters::local::task_repository::JsonTaskRepository;
 use hotdownloader_core::download::config::DownloadConfigProvider;
 use hotdownloader_core::download::context::TaskContext;
@@ -18,7 +20,11 @@ use umc_qmc::QMCv2Cipher;
 use hotdownloader_core::download::engine::{DownloadEngine, DownloadTaskRunner, TaskController};
 use hotdownloader_core::download::link::{DownloadLinkProvider, PlatformDownloadLinkProvider};
 use hotdownloader_core::download::ports::{
-    DownloadProgressSink, DownloadWorkerPorts, NoopCompletionNotifier,
+    DownloadPostprocessor, DownloadProgressSink, DownloadWorkerPorts, NoopCompletionNotifier,
+    PostprocessRequest,
+};
+use hotdownloader_core::download::postprocess::{
+    lrc_file_name, trim_known_flac_footer, PostprocessAssets,
 };
 use hotdownloader_core::download::worker::download_task;
 use hotdownloader_core::platforms;
@@ -415,11 +421,19 @@ impl DownloadLinkProvider for CompositeLinkProvider {
                 {
                     Ok(link) => Ok(link),
                     Err(custom_err) => {
-                        // 仅当最低档 128k 自定义音源也失败时，尝试一次原生免登录兜底（如酷狗移动端 128k / 咪咕 PQ）
-                        let is_128_fallback = filename.contains("128") || filename.ends_with("_standard.mp3");
-                        if is_128_fallback {
-                            if let Ok(link) = self.fetch_native(platform, song_mid, filename).await {
-                                return Ok(link);
+                        // 当自定义音源在有损 MP3 档位（320k / 128k）也失败时，尝试原生免登录直连兜底
+                        // （如网易云 fee=0/fee=8 歌曲免登录即可官方获取完整 320k/128k MP3，酷狗/咪咕基础档同理）
+                        let is_mp3_fallback = filename.contains("128")
+                            || filename.contains("320")
+                            || filename.ends_with("_standard.mp3")
+                            || filename.ends_with("_exhigh.mp3");
+                        if is_mp3_fallback {
+                            if let Ok((url, key)) = self.fetch_native(platform, song_mid, filename).await {
+                                if !url.contains("music.163.com/song/media/outer/url")
+                                    && !url.contains("music.163.com/404")
+                                {
+                                    return Ok((url, key));
+                                }
                             }
                         }
                         Err(sanitize_fallback_safe_error(&custom_err))
@@ -461,10 +475,154 @@ impl DownloadLinkProvider for CompositeLinkProvider {
     }
 }
 
+struct FnOsPostprocessor {
+    custom_sources: Arc<CustomSourceStore>,
+    registry: Arc<TrackRegistry>,
+    http_client: reqwest::Client,
+}
+
+impl DownloadPostprocessor for FnOsPostprocessor {
+    fn process<'a>(
+        &'a self,
+        request: PostprocessRequest<'a>,
+        progress_sink: &'a dyn DownloadProgressSink,
+    ) -> BoxFuture<'a, Result<Vec<String>, String>> {
+        Box::pin(async move {
+            let local = LocalDownloadPostprocessor;
+            let primary_req = PostprocessRequest {
+                context: request.context,
+                audio_path: request.audio_path,
+                is_saf: request.is_saf,
+                saf_file_uri: request.saf_file_uri,
+                saf_folder_uri: request.saf_folder_uri,
+                config: request.config,
+            };
+            match local.process(primary_req, progress_sink).await {
+                Ok(paths) => Ok(paths),
+                Err(err) => {
+                    let is_asset_fetch_err = err.starts_with("获取歌词失败")
+                        || err.starts_with("获取封面")
+                        || err == "歌曲未提供封面地址，无法保存封面";
+                    if !is_asset_fetch_err {
+                        return Err(err);
+                    }
+
+                    progress_sink.metadata_error(
+                        &request.context.task_id,
+                        &format!("官方歌词/封面拉取受限，已切换自定义音源与基础标签兜底: {err}"),
+                    );
+
+                    let plat_str = match request.context.platform {
+                        Platform::Kuwo => "kuwo",
+                        Platform::QqMusic => "qqmusic",
+                        Platform::Netease => "netease",
+                        Platform::Kugou => "kugou",
+                        Platform::Migu => "migu",
+                    };
+                    let guid = make_disguised_guid(plat_str, &request.context.song_mid);
+                    let hint = self.registry.get(&guid);
+
+                    let mut assets = PostprocessAssets::default();
+
+                    if request.config.write_metadata || request.config.download_lrc {
+                        let mut lrc_text = String::new();
+                        if let Some(entry) = hint.as_ref() {
+                            if let Some(custom_lrc) =
+                                self.custom_sources.resolve_lyric_fallback(entry).await
+                            {
+                                lrc_text = custom_lrc;
+                            }
+                        }
+                        if !lrc_text.trim().is_empty() {
+                            if request.config.write_metadata {
+                                assets.embedded_lyrics = Some(lrc_text.clone());
+                            }
+                            if request.config.download_lrc {
+                                assets.sidecar_lyrics = Some(lrc_text);
+                            }
+                        } else if request.config.download_lrc {
+                            assets.sidecar_lyrics = Some("[00:00.00]暂无歌词\n".into());
+                        }
+                    }
+
+                    let needs_cover =
+                        request.config.write_metadata || request.config.download_cover;
+                    if needs_cover {
+                        let mut cover_url = request.context.song_info.cover_url.clone();
+                        if cover_url.is_empty() {
+                            if let Some(entry) = hint.as_ref() {
+                                if let Some(u) =
+                                    self.custom_sources.resolve_pic_fallback(entry).await
+                                {
+                                    cover_url = u;
+                                }
+                            }
+                        }
+                        if !cover_url.is_empty() {
+                            if let Ok(Ok(resp)) = tokio::time::timeout(
+                                Duration::from_secs(8),
+                                self.http_client.get(&cover_url).send(),
+                            )
+                            .await
+                            {
+                                if resp.status().is_success() {
+                                    if let Ok(bytes) = resp.bytes().await {
+                                        if hotdownloader_core::download::postprocess::cover_file_name(
+                                            request.audio_path,
+                                            &bytes,
+                                        )
+                                        .is_some()
+                                        {
+                                            assets.cover_bytes = Some(bytes.to_vec());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    let mut paths = Vec::new();
+                    if request.config.write_metadata {
+                        write_audio_metadata(
+                            std::path::Path::new(request.audio_path),
+                            request.context,
+                            &assets,
+                        )?;
+                    }
+                    if request.config.download_cover {
+                        if let Some(bytes) = assets.cover_bytes.as_deref() {
+                            if let Some(saved) = write_local_cover(request.audio_path, bytes) {
+                                paths.push(saved);
+                            }
+                        }
+                    }
+                    if let Some(lyrics) = assets.sidecar_lyrics.as_deref() {
+                        let parent = std::path::Path::new(request.audio_path)
+                            .parent()
+                            .unwrap_or_else(|| std::path::Path::new("."));
+                        let lrc_path = parent.join(lrc_file_name(request.audio_path));
+                        if std::fs::write(&lrc_path, lyrics.as_bytes()).is_ok() {
+                            paths.push(lrc_path.to_string_lossy().to_string());
+                        }
+                    }
+                    trim_known_flac_footer(request.audio_path, || {
+                        std::fs::OpenOptions::new()
+                            .read(true)
+                            .write(true)
+                            .open(request.audio_path)
+                    })?;
+                    Ok(paths)
+                }
+            }
+        })
+    }
+}
+
 struct FnOsRunner {
     env: Arc<FnOsEnvironment>,
     links: Arc<CompositeLinkProvider>,
     progress: Arc<FnOsProgress>,
+    http_client: reqwest::Client,
 }
 
 impl DownloadTaskRunner for FnOsRunner {
@@ -473,6 +631,7 @@ impl DownloadTaskRunner for FnOsRunner {
         let links = self.links.clone();
         let progress = self.progress.clone();
         let env = self.env.clone();
+        let http_client = self.http_client.clone();
         Box::pin(async move {
             let fallback = hotdownloader_core::download::fallback::TaskQualityFallback::new(
                 &progress.tasks,
@@ -480,7 +639,11 @@ impl DownloadTaskRunner for FnOsRunner {
             );
             let opener = LocalDownloadFileOpener;
             let deleter = LocalFileDeleter;
-            let postprocessor = LocalDownloadPostprocessor;
+            let postprocessor = FnOsPostprocessor {
+                custom_sources: links.custom_sources.clone(),
+                registry: links.registry.clone(),
+                http_client,
+            };
             download_task(
                 context,
                 controller,
@@ -609,6 +772,7 @@ impl AppRuntime {
             env: env.clone(),
             links: links.clone(),
             progress,
+            http_client: http_client.clone(),
         });
         let engine = DownloadEngine::new(
             runner,
@@ -1411,6 +1575,26 @@ impl AppRuntime {
         };
 
         let service = TaskService::new(&self.tasks, &self.engine, self.env.as_ref());
+        // 若此前该曲目下载失败留在 Error 状态，自动清理旧失败记录与残余破损文件后重新发起下载，
+        // 避免用户在飞牛音乐「⬇ 下载无损到曲库」或收藏中再次投递时被旧失败记录静默拦截。
+        let stale_error_ids: Vec<String> = self
+            .tasks
+            .list()
+            .into_iter()
+            .filter(|t| {
+                t.status == TaskStatus::Error
+                    && t.platform == filtered_entry.platform
+                    && ((!filtered_entry.song_mid.is_empty()
+                        && t.song_mid == filtered_entry.song_mid)
+                        || (filtered_entry.song_mid.is_empty()
+                            && t.song_id == filtered_entry.song_id))
+            })
+            .map(|t| t.id)
+            .collect();
+        for old_id in stale_error_ids {
+            let _ = service.remove_task(old_id, true).await;
+        }
+
         let res = service
             .create_automatic_task(
                 CreateTaskRequest {
@@ -1423,7 +1607,17 @@ impl AppRuntime {
             .await?;
 
         match res {
-            CreateTaskResult::Created { task } | CreateTaskResult::Existing { task } => Ok(*task),
+            CreateTaskResult::Created { task } => Ok(*task),
+            CreateTaskResult::Existing { task } => {
+                if matches!(task.status, TaskStatus::Interrupted | TaskStatus::Paused) {
+                    let tid = task.id.clone();
+                    let _ = service.resume_task(tid.clone()).await;
+                    if let Some(updated) = self.tasks.get(&tid) {
+                        return Ok(updated);
+                    }
+                }
+                Ok(*task)
+            }
             CreateTaskResult::Cancelled => {
                 // 已存在同名文件且策略为跳过：查找已有完成任务记录返回
                 if let Some(existing) = self

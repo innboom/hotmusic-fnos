@@ -85,8 +85,10 @@ pub fn write_audio_metadata(
     assets: &PostprocessAssets,
 ) -> Result<bool, String> {
     let lyric_text = assets.embedded_lyrics.as_deref();
-    let mut tagged_file =
-        lofty::read_from_path(path).map_err(|error| format!("读取音频文件失败: {error}"))?;
+    let mut tagged_file = lofty::probe::Probe::open(path)
+        .and_then(|probe| Ok(probe.guess_file_type()?))
+        .and_then(|probe| probe.read())
+        .map_err(|error| format!("读取音频文件失败: {error}"))?;
 
     // lofty 0.22 写 ID3v1 时可能在多字节字符中间按字节截断，触发 panic。
     // 主标签保存完整字段，移除 128 字节的旧标签不会丢掉本次写入的信息。

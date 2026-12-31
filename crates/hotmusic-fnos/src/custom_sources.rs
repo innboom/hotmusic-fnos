@@ -36,7 +36,7 @@ use crate::registry::{now_secs, OnlineTrackEntry};
 const MAX_SCRIPT_BYTES: usize = 4 * 1024 * 1024; // 4 MiB 脚本体积上限（兼容多源内嵌聚合脚本）
 const SANDBOX_STACK_BYTES: usize = 32 * 1024 * 1024; // 32 MiB 独立沙箱线程栈（防止深层混淆 AST 栈溢出，尤其在 musl 下）
 const SANDBOX_INIT_TIMEOUT: Duration = Duration::from_secs(28);
-const SANDBOX_ACTION_TIMEOUT: Duration = Duration::from_secs(25);
+const SANDBOX_ACTION_TIMEOUT: Duration = Duration::from_secs(18);
 const SANDBOX_LOOP_LIMIT: u64 = 500_000_000;
 const SANDBOX_RECURSION_LIMIT: usize = 2048;
 
@@ -2326,6 +2326,49 @@ pub fn sanitize_fallback_safe_error(raw: &str) -> String {
         .replace("凭证", "令牌")
 }
 
+fn url_indicates_lossy_audio(parsed: &reqwest::Url) -> bool {
+    let lower_path = parsed.path().to_ascii_lowercase();
+    if [".mp3", ".m4a", ".aac", ".ogg", ".oga", ".wma"]
+        .iter()
+        .any(|ext| lower_path.ends_with(ext))
+    {
+        return true;
+    }
+    if let Some(q) = parsed.query() {
+        let lq = q.to_ascii_lowercase();
+        let has_lossless_marker = ["format$flac", "format=flac", ".flac", "ext=flac", ".wav", ".ape"]
+            .iter()
+            .any(|m| lq.contains(m));
+        if !has_lossless_marker
+            && [
+                "format$mp3",
+                "format=mp3",
+                "ext=mp3",
+                "type=mp3",
+                ".mp3",
+                "format$m4a",
+                "format=m4a",
+                "ext=m4a",
+                "type=m4a",
+                ".m4a",
+                "format$aac",
+                "format=aac",
+                "ext=aac",
+                ".aac",
+                "format$ogg",
+                "format=ogg",
+                "ext=ogg",
+                ".ogg",
+            ]
+            .iter()
+            .any(|m| lq.contains(m))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn validate_resolved_audio_url(raw_url: &str, expected_lossless: bool) -> Result<String, String> {
     let trimmed = raw_url.trim();
     let parsed = reqwest::Url::parse(trimmed)
@@ -2334,24 +2377,14 @@ fn validate_resolved_audio_url(raw_url: &str, expected_lossless: bool) -> Result
         return Err("自定义音源返回了非 HTTP/HTTPS 音频协议".into());
     }
     let lower_full = trimmed.to_ascii_lowercase();
-    if expected_lossless {
-        let lower_path = parsed.path().to_ascii_lowercase();
-        let query_has_lossy = parsed
-            .query()
-            .map(|q| {
-                let lq = q.to_ascii_lowercase();
-                lq.ends_with(".mp3") || lq.contains(".mp3&") || lq.ends_with(".m4a") || lq.contains(".m4a&")
-            })
-            .unwrap_or(false);
-        if lower_full.contains("music.163.com/song/media/outer/url")
-            || lower_path.ends_with(".mp3")
-            || lower_path.ends_with(".m4a")
-            || lower_path.ends_with(".aac")
-            || lower_path.ends_with(".ogg")
-            || query_has_lossy
-        {
-            return Err("自定义音源仅返回了有损格式直链，自动切换对应档位".into());
-        }
+    if lower_full.contains("music.163.com/404") {
+        return Err("自定义音源返回了 404 无效跳转链接".into());
+    }
+    if expected_lossless
+        && (lower_full.contains("music.163.com/song/media/outer/url")
+            || url_indicates_lossy_audio(&parsed))
+    {
+        return Err("自定义音源仅返回了有损格式直链，自动切换对应档位".into());
     }
     Ok(trimmed.to_string())
 }

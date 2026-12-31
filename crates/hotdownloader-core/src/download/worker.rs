@@ -11,9 +11,55 @@ use crate::download::link::fetch_download_link_with_retry;
 use crate::download::path::resolve_download_path;
 use crate::download::ports::{DownloadWorkerPorts, FileOpenRequest, PostprocessRequest};
 use crate::download::transfer::{
-    classify_http_response, request_download_response, write_response_stream, ResponseAction,
-    StreamOutcome, StreamWriteContext,
+    classify_http_response, request_download_response, validate_audio_http_response,
+    write_response_stream, ResponseAction, StreamOutcome, StreamWriteContext,
 };
+
+fn is_expected_lossless_quality(quality: &str, quality_filename: &str) -> bool {
+    let ext = std::path::Path::new(quality_filename)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    matches!(quality, "flac" | "hires" | "臻品母带" | "超清母带" | "ape")
+        || matches!(ext.as_str(), "flac" | "mflac" | "ape" | "wav")
+}
+
+/// 从落盘音频文件头部魔数识别真实容器扩展名（无法识别的合成测试数据返回 `None` 保持原路径不变）。
+pub fn detect_audio_extension_from_magic(path: &str) -> Option<&'static str> {
+    use std::io::Read;
+    let mut f = File::open(path).ok()?;
+    let mut buf = [0u8; 16];
+    let n = f.read(&mut buf).ok()?;
+    if n < 4 {
+        return None;
+    }
+    if &buf[..4] == b"fLaC" {
+        return Some("flac");
+    }
+    if n >= 8 && &buf[4..8] == b"ftyp" {
+        return Some("m4a");
+    }
+    if &buf[..4] == b"OggS" {
+        return Some("ogg");
+    }
+    if &buf[..4] == b"MAC " {
+        return Some("ape");
+    }
+    if n >= 12 && &buf[..4] == b"RIFF" && &buf[8..12] == b"WAVE" {
+        return Some("wav");
+    }
+    if &buf[..3] == b"ID3"
+        || (buf[0] == 0xFF
+            && (buf[1] & 0xE0) == 0xE0
+            && (buf[1] & 0x18) != 0x08
+            && (buf[1] & 0x06) != 0x00
+            && (buf[2] & 0xF0) != 0xF0)
+    {
+        return Some("mp3");
+    }
+    None
+}
 
 /// 与 Tauri 无关的完整下载任务循环。运行时提供设置、链接、文件、状态和收尾端口。
 /// 返回任务是否成功完成，供调度器决定是否清理任务上下文。
@@ -243,14 +289,80 @@ pub async fn download_task(
         let response = match request_download_response(&url, downloaded, &ctx.task_id).await {
             Ok(response) => response,
             Err(error) => {
+                if downloaded == 0 {
+                    if let Some(fallback) = quality_fallback {
+                        drop(file.take());
+                        if !is_saf
+                            && std::fs::metadata(&download_dir)
+                                .map(|m| m.len() == 0)
+                                .unwrap_or(false)
+                        {
+                            let _ = file_deleter.remove(&download_dir).await;
+                        }
+                        let fb_res = tokio::select! {
+                            biased;
+                            _ = controller.cancel_token.cancelled() => break 'download,
+                            result = fallback.next(&ctx, &config) => result,
+                        };
+                        match fb_res {
+                            Ok(FallbackOutcome::Next(next)) => {
+                                if !attempted.insert(next.quality.clone()) {
+                                    progress_sink
+                                        .error(&ctx.task_id, "音质降级出现重复候选，已停止");
+                                    break 'download;
+                                }
+                                log::info!(
+                                    "任务 {} 下载 {} 请求失败 ({})，降级至 {}",
+                                    ctx.task_id,
+                                    ctx.quality,
+                                    error,
+                                    next.quality
+                                );
+                                ctx = *next;
+                                download_dir = ctx.save_path.clone();
+                                downloaded = 0;
+                                stream_retries = 0;
+                                saf_file_uri = None;
+                                url.clear();
+                                key.clear();
+                                *controller.final_path.lock().await = None;
+                                if !is_saf && file_opener.prepare_parent(&download_dir).is_err() {
+                                    progress_sink.error(&ctx.task_id, "下载目录无法访问");
+                                    break 'download;
+                                }
+                                continue 'download;
+                            }
+                            Ok(FallbackOutcome::Exhausted) => {
+                                progress_sink.error(
+                                    &ctx.task_id,
+                                    &format!(
+                                        "{QUALITY_EXHAUSTED}，最后音质 {} 下载请求失败: {error}",
+                                        ctx.quality
+                                    ),
+                                );
+                                break 'download;
+                            }
+                            Err(fb_err) => {
+                                progress_sink.error(
+                                    &ctx.task_id,
+                                    &format!("切换音质失败: {fb_err}；原错误: {error}"),
+                                );
+                                break 'download;
+                            }
+                            Ok(FallbackOutcome::Disabled) => {}
+                        }
+                    }
+                }
                 log::error!("任务 {} 最终下载请求失败: {}", ctx.task_id, error);
                 progress_sink.error(&ctx.task_id, &format!("下载请求失败: {}", error));
                 break 'download;
             }
         };
 
-        let total = match classify_http_response(&response, downloaded, ctx.file_size) {
-            ResponseAction::RestartFromBeginning { total } => {
+        let mut early_fallback_reason: Option<(bool, String)> = None;
+        let mut total = 0u64;
+        match classify_http_response(&response, downloaded, ctx.file_size) {
+            ResponseAction::RestartFromBeginning { total: t } => {
                 // 部分 CDN 忽略 Range 并返回完整文件。不能将完整响应追加到已有片段，
                 // 因此重新打开目标文件并从 0 开始写入。
                 log::warn!("任务 {} 的服务器忽略续传范围，改为从头下载", ctx.task_id);
@@ -274,7 +386,7 @@ pub async fn download_task(
                     *controller.final_path.lock().await = saf_file_uri.clone();
                 }
                 // 这个响应是完整文件，重新打开后仍需正常读取流和写入。
-                total
+                total = t;
             }
             ResponseAction::InvalidRange => {
                 progress_sink.error(&ctx.task_id, "续传响应范围不匹配，请重试");
@@ -294,16 +406,113 @@ pub async fn download_task(
                 break 'download;
             }
             ResponseAction::LinkExpired => {
-                progress_sink.link_expired(&ctx.task_id, downloaded);
-                break 'download;
+                if downloaded == 0 && quality_fallback.is_some() {
+                    early_fallback_reason =
+                        Some((true, format!("音源直链不可用 (HTTP {})", response.status().as_u16())));
+                } else {
+                    progress_sink.link_expired(&ctx.task_id, downloaded);
+                    break 'download;
+                }
             }
             ResponseAction::HttpError(status) => {
-                log::error!("任务 {} 服务器错误: {}", ctx.task_id, status);
-                progress_sink.error(&ctx.task_id, &format!("服务器错误: HTTP {}", status));
-                break 'download;
+                if downloaded == 0 && quality_fallback.is_some() {
+                    early_fallback_reason = Some((false, format!("服务器错误: HTTP {status}")));
+                } else {
+                    log::error!("任务 {} 服务器错误: {}", ctx.task_id, status);
+                    progress_sink.error(&ctx.task_id, &format!("服务器错误: HTTP {}", status));
+                    break 'download;
+                }
             }
-            ResponseAction::Stream { total } => total,
-        };
+            ResponseAction::Stream { total: t } => {
+                total = t;
+            }
+        }
+
+        if early_fallback_reason.is_none() && downloaded == 0 {
+            if let Err(content_err) = validate_audio_http_response(
+                &response,
+                is_expected_lossless_quality(&ctx.quality, &ctx.quality_filename),
+                decrypt_ctx.enabled,
+            ) {
+                if quality_fallback.is_some() {
+                    early_fallback_reason = Some((false, content_err));
+                } else {
+                    progress_sink.error(&ctx.task_id, &content_err);
+                    break 'download;
+                }
+            }
+        }
+
+        if let Some((was_link_expired, reason)) = early_fallback_reason {
+            drop(response);
+            drop(file.take());
+            if !is_saf
+                && std::fs::metadata(&download_dir)
+                    .map(|m| m.len() == 0)
+                    .unwrap_or(false)
+            {
+                let _ = file_deleter.remove(&download_dir).await;
+            }
+            if let Some(fallback) = quality_fallback {
+                let fb_res = tokio::select! {
+                    biased;
+                    _ = controller.cancel_token.cancelled() => break 'download,
+                    result = fallback.next(&ctx, &config) => result,
+                };
+                match fb_res {
+                    Ok(FallbackOutcome::Next(next)) => {
+                        if !attempted.insert(next.quality.clone()) {
+                            progress_sink.error(&ctx.task_id, "音质降级出现重复候选，已停止");
+                            break 'download;
+                        }
+                        log::info!(
+                            "任务 {} 音质 {} 直链响应异常 ({})，自动降级至 {}",
+                            ctx.task_id,
+                            ctx.quality,
+                            reason,
+                            next.quality
+                        );
+                        ctx = *next;
+                        download_dir = ctx.save_path.clone();
+                        downloaded = 0;
+                        stream_retries = 0;
+                        saf_file_uri = None;
+                        url.clear();
+                        key.clear();
+                        *controller.final_path.lock().await = None;
+                        if !is_saf && file_opener.prepare_parent(&download_dir).is_err() {
+                            progress_sink.error(&ctx.task_id, "下载目录无法访问");
+                            break 'download;
+                        }
+                        continue 'download;
+                    }
+                    Ok(FallbackOutcome::Exhausted) => {
+                        progress_sink.error(
+                            &ctx.task_id,
+                            &format!(
+                                "{QUALITY_EXHAUSTED}，最后音质 {} 失败: {reason}",
+                                ctx.quality
+                            ),
+                        );
+                        break 'download;
+                    }
+                    Err(fb_err) => {
+                        progress_sink.error(
+                            &ctx.task_id,
+                            &format!("切换音质失败: {fb_err}；原错误: {reason}"),
+                        );
+                        break 'download;
+                    }
+                    Ok(FallbackOutcome::Disabled) => {}
+                }
+            }
+            if was_link_expired {
+                progress_sink.link_expired(&ctx.task_id, downloaded);
+            } else {
+                progress_sink.error(&ctx.task_id, &reason);
+            }
+            break 'download;
+        }
 
         // 流读取、解密、写入和速度采样在共享核心中执行；writer 可以来自普通路径或 SAF。
         let Some(writer) = file.as_mut() else {
@@ -356,6 +565,47 @@ pub async fn download_task(
 
     // 下载成功后，根据设置决定是否写入 metadata（歌词/封面）
     if completed_ok {
+        // 若自定义音源返回的实际音频容器魔数（如 .m4a / .mp3 / .ogg / .flac）与预设文件扩展名不一致，
+        // 在写入标签前自动对齐真实扩展名，防止 lofty 按错误后缀解析失败以及飞牛扫库识别异常。
+        if !is_saf {
+            if let Some(actual_ext) = detect_audio_extension_from_magic(&download_dir) {
+                let cur_ext = std::path::Path::new(&download_dir)
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("");
+                if !cur_ext.eq_ignore_ascii_case(actual_ext) {
+                    let base_target = std::path::Path::new(&download_dir)
+                        .with_extension(actual_ext)
+                        .to_string_lossy()
+                        .into_owned();
+                    let mut target_path = base_target.clone();
+                    if std::path::Path::new(&target_path).exists() {
+                        for num in 1..10_000 {
+                            if let Ok(cand) =
+                                crate::download::path::numbered_path(&base_target, num, false)
+                            {
+                                if !std::path::Path::new(&cand).exists() {
+                                    target_path = cand;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if std::fs::rename(&download_dir, &target_path).is_ok() {
+                        log::info!(
+                            "任务 {} 检测到实际音频容器为 .{}，已自动修正文件扩展名: {} -> {}",
+                            ctx.task_id,
+                            actual_ext,
+                            download_dir,
+                            target_path
+                        );
+                        download_dir = target_path;
+                        *controller.final_path.lock().await = Some(download_dir.clone());
+                    }
+                }
+            }
+        }
+
         // 文件传输结束，先通知 Rust 任务状态进入 processing，再执行收尾处理。
         progress_sink.file_complete(&ctx.task_id);
 
