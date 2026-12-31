@@ -29,14 +29,51 @@ pub struct PlaybackSource {
 }
 
 fn playable_type(filename: &str) -> Option<&'static str> {
-    match Path::new(filename).extension()?.to_str()? {
+    match Path::new(filename)
+        .extension()?
+        .to_str()?
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "mp3" => Some("audio/mpeg"),
-        "m4a" => Some("audio/mp4"),
+        "m4a" | "mp4" => Some("audio/mp4"),
         "aac" => Some("audio/aac"),
-        "ogg" => Some("audio/ogg"),
+        "ogg" | "oga" => Some("audio/ogg"),
         "flac" => Some("audio/flac"),
+        "wav" => Some("audio/wav"),
         _ => None,
     }
+}
+
+pub fn infer_audio_content_type_from_url(parsed: &Url) -> Option<&'static str> {
+    if let Some(ct) = playable_type(parsed.path()) {
+        return Some(ct);
+    }
+    if let Some(q) = parsed.query() {
+        let lq = q.to_ascii_lowercase();
+        for (needle, ct) in [
+            ("format$flac", "audio/flac"),
+            ("format=flac", "audio/flac"),
+            (".flac", "audio/flac"),
+            ("format$mp3", "audio/mpeg"),
+            ("format=mp3", "audio/mpeg"),
+            (".mp3", "audio/mpeg"),
+            ("format$m4a", "audio/mp4"),
+            ("format=m4a", "audio/mp4"),
+            (".m4a", "audio/mp4"),
+            ("format$ogg", "audio/ogg"),
+            ("format=ogg", "audio/ogg"),
+            (".ogg", "audio/ogg"),
+            ("format$aac", "audio/aac"),
+            ("format=aac", "audio/aac"),
+            (".aac", "audio/aac"),
+        ] {
+            if lq.contains(needle) {
+                return Some(ct);
+            }
+        }
+    }
+    None
 }
 
 /// 优先通用的 MP3，然后尝试其他明文格式；加密文件和 APE 不交给浏览器。
@@ -89,11 +126,15 @@ pub async fn resolve(
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
                     .collect();
+                let content_type = infer_audio_content_type_from_url(&parsed)
+                    .or_else(|| playable_type(&quality.filename))
+                    .unwrap_or("audio/mpeg")
+                    .into();
                 return Ok(PlaybackSource {
                     id,
                     url,
                     quality: quality.quality.clone(),
-                    content_type: playable_type(&quality.filename).unwrap().into(),
+                    content_type,
                 });
             }
             Ok(_) => error = "音源返回了加密音频，无法直接试听".into(),
@@ -105,7 +146,8 @@ pub async fn resolve(
 
 static STREAM_CLIENT: Lazy<Client> = Lazy::new(|| {
     Client::builder()
-        .connect_timeout(Duration::from_secs(10))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        .connect_timeout(Duration::from_secs(6))
         .read_timeout(Duration::from_secs(30))
         .no_gzip()
         .build()

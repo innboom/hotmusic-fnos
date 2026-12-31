@@ -1591,20 +1591,172 @@ impl AppRuntime {
                 return Ok(src.clone());
             }
         }
-        let src = playback::resolve(
-            self.links.as_ref(),
-            PlaybackRequest {
-                platform: entry.platform.clone(),
-                song_mid: entry.song_mid.clone(),
-                qualities: entry.qualities.clone(),
-            },
-        )
-        .await?;
+
+        let platform: Platform = entry.platform.parse()?;
+        let has_custom = self
+            .custom_sources
+            .has_enabled_source_for_platform(&entry.platform);
+        let native_ready = self.links.is_native_ready(platform);
+        let custom_first = self.env.get().custom_source_priority == "custom_first";
+
+        let make_playback_src = |url: String, quality_label: &str| -> Result<PlaybackSource, String> {
+            let parsed = reqwest::Url::parse(&url).map_err(|_| "音源返回了无效的试听链接".to_string())?;
+            if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
+                return Err("音源返回了无效的试听链接".into());
+            }
+            let default_ct = if quality_label == "flac" || quality_label == "hires" {
+                "audio/flac"
+            } else if quality_label.contains("aac") {
+                "audio/mp4"
+            } else if quality_label.contains("ogg") {
+                "audio/ogg"
+            } else {
+                "audio/mpeg"
+            };
+            let ct = playback::infer_audio_content_type_from_url(&parsed)
+                .unwrap_or(default_ct)
+                .to_string();
+            let id: String = rand::random::<[u8; 32]>()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            Ok(PlaybackSource {
+                id,
+                url,
+                quality: quality_label.to_string(),
+                content_type: ct,
+            })
+        };
+
+        let try_native_playback = || async {
+            playback::resolve(
+                self.links.native.as_ref(),
+                PlaybackRequest {
+                    platform: entry.platform.clone(),
+                    song_mid: entry.song_mid.clone(),
+                    qualities: entry.qualities.clone(),
+                },
+            )
+            .await
+        };
+
+        let try_custom_playback = || async {
+            let summary = self.custom_sources.supported_platforms_summary();
+            let supported_qs = summary.get(&entry.platform);
+            let preferred_tiers: &[&str] = &["320kmp3", "128kmp3", "flac", "hires"];
+
+            let mut candidates = Vec::new();
+            for &tier in preferred_tiers {
+                let tier_supported = supported_qs
+                    .map(|list| list.iter().any(|q| q == tier))
+                    .unwrap_or(true);
+                if !tier_supported {
+                    continue;
+                }
+                if let Some(q_item) = entry.qualities.iter().find(|q| q.quality == tier) {
+                    candidates.push(q_item.clone());
+                }
+            }
+            if candidates.is_empty() {
+                if let Some(first) = entry.qualities.first() {
+                    candidates.push(first.clone());
+                }
+            }
+
+            let overall_start = Instant::now();
+            let mut last_err = "自定义音源未返回可用试听链接".to_string();
+
+            for (idx, cand) in candidates.iter().take(2).enumerate() {
+                if idx > 0 && overall_start.elapsed() >= Duration::from_secs(10) {
+                    // 首轮已耗时 >= 10s（如多源聚合脚本内部已完成跨档位降级仍超时），不再重复叠加长等待
+                    break;
+                }
+                let attempt_start = Instant::now();
+                let res = tokio::time::timeout(
+                    Duration::from_secs(11),
+                    self.custom_sources.resolve_music_url_for_playback(
+                        platform,
+                        &entry.song_mid,
+                        &cand.filename,
+                        Some(entry),
+                    ),
+                )
+                .await;
+
+                match res {
+                    Ok(Ok((url, key))) if key.is_empty() => {
+                        return make_playback_src(url, &cand.quality);
+                    }
+                    Ok(Ok(_)) => {
+                        last_err = "自定义音源返回了加密流".into();
+                    }
+                    Ok(Err(e)) => {
+                        last_err = e;
+                        // 若首轮已是全源耗尽且耗时较长，直接跳出进入原生兜底
+                        if attempt_start.elapsed() >= Duration::from_secs(7) {
+                            break;
+                        }
+                    }
+                    Err(_) => {
+                        last_err = "自定义音源试听取链响应超时".into();
+                        break;
+                    }
+                }
+            }
+            Err(last_err)
+        };
+
+        let try_native_free_fallback = || async {
+            for tier in ["128kmp3", "320kmp3"] {
+                if let Some(q_item) = entry.qualities.iter().find(|q| q.quality == tier) {
+                    if let Ok(Ok((url, key))) = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        self.links.fetch_native(platform, &entry.song_mid, &q_item.filename),
+                    )
+                    .await
+                    {
+                        if key.is_empty() {
+                            // 排除网易云未登录 VIP 歌曲跳 /404 HTML 页的伪直链
+                            if !url.contains("music.163.com/song/media/outer/url") {
+                                if let Ok(src) = make_playback_src(url, &q_item.quality) {
+                                    return Ok(src);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Err("原生免登录兜底未获取到试听流".to_string())
+        };
+
+        let resolved = if !has_custom {
+            try_native_playback().await
+        } else if !native_ready {
+            match try_custom_playback().await {
+                Ok(src) => Ok(src),
+                Err(custom_err) => try_native_free_fallback().await.map_err(|_| custom_err),
+            }
+        } else if custom_first {
+            match try_custom_playback().await {
+                Ok(src) => Ok(src),
+                Err(_) => try_native_playback().await,
+            }
+        } else {
+            match try_native_playback().await {
+                Ok(src) => Ok(src),
+                Err(_) => try_custom_playback().await,
+            }
+        }?;
+
         self.playback_url_cache
             .write()
             .unwrap()
-            .insert(entry.guid.clone(), (Instant::now(), src.clone()));
-        Ok(src)
+            .insert(entry.guid.clone(), (Instant::now(), resolved.clone()));
+        Ok(resolved)
+    }
+
+    pub fn invalidate_casual_playback_cache(&self, guid: &str) {
+        self.playback_url_cache.write().unwrap().remove(guid);
     }
 
     /// 当曲目仅提供加密格式（`.mflac` / `.mgg`）而无明文试听流时，
@@ -1626,12 +1778,29 @@ impl AppRuntime {
         }
 
         let platform: Platform = entry.platform.parse()?;
-        // 选择体积适中的可解密品质（优先普通 flac/ogg，其次高阶 mflac）保证起播迅速
-        let candidate = entry
-            .qualities
+        // 仅在原生已认证（或无自定义音源）时才走加密 `.mgg`/`.mflac` 临时解密；优先选择小体积 ogg/标准 flac 保证起播迅速
+        if !self.links.is_native_ready(platform)
+            && self
+                .custom_sources
+                .has_enabled_source_for_platform(&entry.platform)
+        {
+            return Err("当前音源暂未返回可用播放链接".into());
+        }
+        let preferred_enc_order = ["192kogg", "96kogg", "flac", "hires"];
+        let candidate = preferred_enc_order
             .iter()
-            .rev()
-            .find(|q| q.filename.ends_with(".mgg") || q.filename.ends_with(".mflac"))
+            .find_map(|tier| {
+                entry.qualities.iter().find(|q| {
+                    q.quality == *tier
+                        && (q.filename.ends_with(".mgg") || q.filename.ends_with(".mflac"))
+                })
+            })
+            .or_else(|| {
+                entry
+                    .qualities
+                    .iter()
+                    .find(|q| q.filename.ends_with(".mgg") || q.filename.ends_with(".mflac"))
+            })
             .or_else(|| entry.qualities.first())
             .ok_or("该曲目无可播放品质")?;
 

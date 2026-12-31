@@ -607,45 +607,73 @@ async fn serve_online_stream(
         }
     }
 
-    // 2. 优先使用免落盘明文试听流直接流式透传（保留 Range 拖动能力）
+    // 2. 优先使用免落盘明文试听流直接流式透传（保留 Range 拖动能力，并校验上游真实 MIME 防止将 HTML/JSON 错误页或 m4a/flac 错标为 mp3）
     if let Ok(source) = runtime.resolve_casual_playback(entry).await {
-        if let Ok(upstream) = playback::open_stream(&source, range_hdr.as_deref(), is_head).await {
-            if matches!(upstream.status().as_u16(), 200 | 206 | 416) {
-                let mut builder = Response::builder()
-                    .status(upstream.status().as_u16())
-                    .header("content-type", &source.content_type)
-                    .header("cache-control", "no-store")
-                    .header("x-accel-buffering", "no");
-                for name in ["content-length", "content-range", "accept-ranges"] {
-                    if let Some(val) = upstream.headers().get(name) {
-                        builder = builder.header(name, val);
-                    }
-                }
-                if is_head {
-                    return builder.body(Full::new(Bytes::new()).boxed_unsync()).unwrap();
-                }
-                let (tx, rx) = mpsc::channel::<Bytes>(8);
-                tokio::spawn(async move {
-                    let mut stream = upstream.bytes_stream();
-                    while let Some(chunk_res) = stream.next().await {
-                        match chunk_res {
-                            Ok(chunk) => {
-                                if tx.send(chunk).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => break,
+        match playback::open_stream(&source, range_hdr.as_deref(), is_head).await {
+            Ok(upstream) if matches!(upstream.status().as_u16(), 200 | 206 | 416) => {
+                let raw_up_ct = upstream
+                    .headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .trim();
+                let base_up_ct = raw_up_ct
+                    .split(';')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let is_html_or_json_err = base_up_ct.starts_with("text/html")
+                    || base_up_ct.starts_with("application/json")
+                    || base_up_ct.starts_with("text/plain");
+
+                if is_html_or_json_err {
+                    runtime.invalidate_casual_playback_cache(&entry.guid);
+                } else {
+                    let effective_ct = if base_up_ct.starts_with("audio/") {
+                        base_up_ct
+                    } else {
+                        source.content_type.clone()
+                    };
+                    let mut builder = Response::builder()
+                        .status(upstream.status().as_u16())
+                        .header("content-type", effective_ct)
+                        .header("cache-control", "no-store")
+                        .header("x-accel-buffering", "no");
+                    for name in ["content-length", "content-range", "accept-ranges"] {
+                        if let Some(val) = upstream.headers().get(name) {
+                            builder = builder.header(name, val);
                         }
                     }
-                });
-                let frames = stream::unfold(rx, |mut rx| async move {
-                    rx.recv()
-                        .await
-                        .map(|b| (Ok::<_, Infallible>(Frame::data(b)), rx))
-                });
-                return builder
-                    .body(StreamBody::new(frames).boxed_unsync())
-                    .unwrap();
+                    if is_head {
+                        return builder.body(Full::new(Bytes::new()).boxed_unsync()).unwrap();
+                    }
+                    let (tx, rx) = mpsc::channel::<Bytes>(8);
+                    tokio::spawn(async move {
+                        let mut stream = upstream.bytes_stream();
+                        while let Some(chunk_res) = stream.next().await {
+                            match chunk_res {
+                                Ok(chunk) => {
+                                    if tx.send(chunk).await.is_err() {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                    });
+                    let frames = stream::unfold(rx, |mut rx| async move {
+                        rx.recv()
+                            .await
+                            .map(|b| (Ok::<_, Infallible>(Frame::data(b)), rx))
+                    });
+                    return builder
+                        .body(StreamBody::new(frames).boxed_unsync())
+                        .unwrap();
+                }
+            }
+            _ => {
+                runtime.invalidate_casual_playback_cache(&entry.guid);
             }
         }
     }

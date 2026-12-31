@@ -36,8 +36,8 @@ use crate::registry::{now_secs, OnlineTrackEntry};
 const MAX_SCRIPT_BYTES: usize = 4 * 1024 * 1024; // 4 MiB 脚本体积上限（兼容多源内嵌聚合脚本）
 const SANDBOX_STACK_BYTES: usize = 32 * 1024 * 1024; // 32 MiB 独立沙箱线程栈（防止深层混淆 AST 栈溢出，尤其在 musl 下）
 const SANDBOX_INIT_TIMEOUT: Duration = Duration::from_secs(28);
-const SANDBOX_ACTION_TIMEOUT: Duration = Duration::from_secs(28);
-const SANDBOX_LOOP_LIMIT: u64 = 50_000_000;
+const SANDBOX_ACTION_TIMEOUT: Duration = Duration::from_secs(25);
+const SANDBOX_LOOP_LIMIT: u64 = 500_000_000;
 const SANDBOX_RECURSION_LIMIT: usize = 2048;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -179,9 +179,9 @@ pub fn lx_quality_to_hotmusic(lx_q: &str) -> Option<&'static str> {
 /// 为指定 HotMusic 音质挑选自定义源声明的匹配洛雪音质名称。
 fn pick_lx_quality_for_hotmusic<'a>(desired: &str, declared_lx: &'a [String]) -> Option<&'a str> {
     let candidates: &[&str] = match desired {
-        "128kmp3" => &["128k", "128kmp3"],
-        "192kogg" | "192kaac" => &["192k", "192kogg"],
-        "320kmp3" => &["320k", "320kmp3"],
+        "128kmp3" | "96kaac" | "48kaac" | "100kogg" | "96kogg" => &["128k", "128kmp3"],
+        "192kogg" | "192kaac" => &["192k", "192kogg", "320k", "128k"],
+        "320kmp3" | "300kogg" => &["320k", "320kmp3"],
         "flac" => &["flac", "sq", "lossless"],
         "hires" => &["flac24bit", "hires", "24bit", "hr"],
         "臻品母带" => &["master", "atmos_plus", "jymaster"],
@@ -883,8 +883,8 @@ fn host_http_start(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsResult
         let remaining = state.deadline.saturating_duration_since(now);
         let req_timeout_ms = req_val["timeout"]
             .as_u64()
-            .unwrap_or(10_000)
-            .clamp(1_000, 20_000);
+            .unwrap_or(8_000)
+            .clamp(1_000, 10_000);
         let effective_timeout = Duration::from_millis(req_timeout_ms).min(remaining);
 
         let url_str = req_val["url"].as_str().unwrap_or("").trim().to_string();
@@ -1525,16 +1525,26 @@ const LX_SANDBOX_BOOTSTRAP_JS: &str = r#"
   };
 
   g.__hm_cleanup_action = function (actionId) {
+    _activeActionScope = 0;
     for (const [id, item] of _timers.entries()) {
-      if (item.scope === actionId) {
+      if (actionId === 0 ? item.once : item.scope === actionId) {
         _timers.delete(id);
       }
     }
+    const pendingToFail = [];
     for (const [reqId, entry] of _httpCallbacks.entries()) {
-      if (entry.scope === actionId) {
-        entry.aborted = true;
+      if (actionId === 0 || entry.scope === actionId || entry.scope === 0) {
         _httpCallbacks.delete(reqId);
+        if (!entry.aborted && typeof entry.callback === "function") {
+          pendingToFail.push(entry);
+        }
+        entry.aborted = true;
       }
+    }
+    for (let i = 0; i < pendingToFail.length; i++) {
+      try {
+        pendingToFail[i].callback(new Error("Request aborted"), null, null);
+      } catch (_) {}
     }
   };
 
@@ -1722,7 +1732,6 @@ const LX_SANDBOX_BOOTSTRAP_JS: &str = r#"
       __hm_emit("reject", JSON.stringify({ actionId, error: "音源脚本未注册 EVENT_NAMES.request 处理器" }));
       return;
     }
-    const prevScope = _activeActionScope;
     _activeActionScope = actionId;
     try {
       const payload = _origJsonParse(payloadJson);
@@ -1736,8 +1745,6 @@ const LX_SANDBOX_BOOTSTRAP_JS: &str = r#"
     } catch (err) {
       const msg = err && err.message ? err.message : String(err || "音源脚本调用异常");
       __hm_emit("reject", JSON.stringify({ actionId, error: msg }));
-    } finally {
-      _activeActionScope = prevScope;
     }
   };
 })();
@@ -1807,7 +1814,9 @@ where
     F: Fn() -> bool,
 {
     loop {
-        let _ = ctx.run_jobs();
+        if let Err(e) = ctx.run_jobs() {
+            return Err(format!("音源脚本异步任务异常: {e}"));
+        }
         while let Ok(done_http) = http_done_rx.try_recv() {
             deliver_http_completion_to_js(ctx, done_http);
             if is_done() {
@@ -1818,13 +1827,13 @@ where
             return Ok(());
         }
 
-        let wait_ms = ctx
-            .eval(Source::from_bytes(b"globalThis.__hm_fire_due_timers()"))
-            .ok()
-            .and_then(|v| v.to_number(ctx).ok())
-            .map(|n| n as i64)
-            .unwrap_or(-1);
-        let _ = ctx.run_jobs();
+        let wait_ms = match ctx.eval(Source::from_bytes(b"globalThis.__hm_fire_due_timers()")) {
+            Ok(v) => v.to_number(ctx).ok().map(|n| n as i64).unwrap_or(-1),
+            Err(e) => return Err(format!("音源脚本定时器执行异常: {e}")),
+        };
+        if let Err(e) = ctx.run_jobs() {
+            return Err(format!("音源脚本微任务执行异常: {e}"));
+        }
 
         while let Ok(done_http) = http_done_rx.try_recv() {
             deliver_http_completion_to_js(ctx, done_http);
@@ -1854,7 +1863,10 @@ where
             continue;
         }
 
-        let mut sleep_dur = deadline.saturating_duration_since(now);
+        // 单次等待切片上限 120ms，确保调用方取消（如飞牛切歌关闭流连接）时能立即中断释放工作线程
+        let mut sleep_dur = deadline
+            .saturating_duration_since(now)
+            .min(Duration::from_millis(120));
         if wait_ms > 0 {
             sleep_dur = sleep_dur.min(Duration::from_millis(wait_ms as u64));
         }
@@ -2033,6 +2045,9 @@ impl LxWorkerHandle {
                     st.abort_all_inflight();
                     (st.inited_payload.take(), st.update_alert.take())
                 });
+                // 通知 JS 结清初始化阶段尚未完成的后台 HTTP 回调（如 fish_music 的 version.json 检查 Promise），防止遗留永久挂起锁
+                let _ = ctx.eval(Source::from_bytes(b"globalThis.__hm_cleanup_action(0);"));
+                let _ = ctx.run_jobs();
                 while http_done_rx.try_recv().is_ok() {}
 
                 let Some(inited) = inited_opt else {
@@ -2110,11 +2125,12 @@ impl LxWorkerHandle {
                                         &http_done_rx,
                                         action_deadline,
                                         || {
-                                            SANDBOX_HOST.with(|cell| {
-                                                cell.borrow()
-                                                    .as_ref()
-                                                    .is_some_and(|st| st.action_result.is_some())
-                                            })
+                                            reply.is_closed()
+                                                || SANDBOX_HOST.with(|cell| {
+                                                    cell.borrow()
+                                                        .as_ref()
+                                                        .is_some_and(|st| st.action_result.is_some())
+                                                })
                                         },
                                     );
                                     let outcome = SANDBOX_HOST.with(|cell| {
@@ -2126,6 +2142,7 @@ impl LxWorkerHandle {
                                     match outcome {
                                         Some(Ok(val)) => Ok(val),
                                         Some(Err(err)) => Err(sanitize_fallback_safe_error(&err)),
+                                        None if reply.is_closed() => Err("请求已取消".into()),
                                         None => match wait_res {
                                             Err(e) => Err(e),
                                             Ok(()) => Err("音源脚本未在超时时间内返回结果".into()),
@@ -2134,10 +2151,11 @@ impl LxWorkerHandle {
                                 }
                             };
 
-                            // 清理本次动作关联的未到期超时定时器与残余 HTTP 回调句柄
+                            // 清理本次动作关联的未到期超时定时器与残余 HTTP 回调句柄，并驱动微任务队列落定所有 finally 分支
                             let cleanup_code =
                                 format!("globalThis.__hm_cleanup_action({action_seq});");
                             let _ = ctx.eval(Source::from_bytes(cleanup_code.as_bytes()));
+                            let _ = ctx.run_jobs();
                             while http_done_rx.try_recv().is_ok() {}
 
                             let _ = reply.send(final_res);
@@ -2604,10 +2622,17 @@ impl CustomSourceStore {
             }
         }
 
+        let sandbox_http = reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap_or(http_client);
+
         Arc::new(Self {
             scripts_dir,
             manifest_path,
-            http_client,
+            http_client: sandbox_http,
             sources: RwLock::new(loaded_sources),
             scripts_cache: RwLock::new(loaded_scripts),
             workers: RwLock::new(HashMap::new()),
@@ -3058,7 +3083,21 @@ impl CustomSourceStore {
         filename: &str,
         hint: Option<&OnlineTrackEntry>,
     ) -> Result<(String, String), String> {
+        self.resolve_with_single_source_inner(source, platform, song_mid, filename, hint, true)
+            .await
+    }
+
+    async fn resolve_with_single_source_inner(
+        &self,
+        source: &CustomSourceEntry,
+        platform: Platform,
+        song_mid: &str,
+        filename: &str,
+        hint: Option<&OnlineTrackEntry>,
+        strict_lossless: bool,
+    ) -> Result<(String, String), String> {
         let target = parse_link_target(platform, song_mid, filename, hint)?;
+        let enforce_lossless = strict_lossless && target.expected_lossless;
         let cap = source
             .capabilities
             .iter()
@@ -3092,7 +3131,7 @@ impl CustomSourceStore {
                     .or_else(|| val["url"].as_str().map(str::to_string))
                     .ok_or_else(|| format!("音源「{}」未返回有效链接字符串", source.name))?;
                 let ekey = val["ekey"].as_str().unwrap_or("").to_string();
-                let valid_url = validate_resolved_audio_url(&url_str, target.expected_lossless)?;
+                let valid_url = validate_resolved_audio_url(&url_str, enforce_lossless)?;
                 Ok((valid_url, ekey))
             }
             CustomSourceKind::HttpApi => {
@@ -3106,9 +3145,23 @@ impl CustomSourceStore {
                     .http_config
                     .as_ref()
                     .ok_or("第三方接口缺少 HTTP 配置")?;
-                execute_http_api_source(&self.http_client, cfg, &target, hint).await
+                let mut relaxed_target = target;
+                relaxed_target.expected_lossless = enforce_lossless;
+                execute_http_api_source(&self.http_client, cfg, &relaxed_target, hint).await
             }
         }
+    }
+
+    /// 供日常在线试听解析明文音频流（不强制要求无损后缀，允许音源自动降级返回 `.m4a`/`.mp3`/`.flac` 任意可播明文流）。
+    pub async fn resolve_music_url_for_playback(
+        &self,
+        platform: Platform,
+        song_mid: &str,
+        filename: &str,
+        hint: Option<&OnlineTrackEntry>,
+    ) -> Result<(String, String), String> {
+        self.resolve_music_url_inner(platform, song_mid, filename, hint, false)
+            .await
     }
 
     /// 按优先级遍历全部已启用自定义音源获取音频直链。
@@ -3118,6 +3171,18 @@ impl CustomSourceStore {
         song_mid: &str,
         filename: &str,
         hint: Option<&OnlineTrackEntry>,
+    ) -> Result<(String, String), String> {
+        self.resolve_music_url_inner(platform, song_mid, filename, hint, true)
+            .await
+    }
+
+    async fn resolve_music_url_inner(
+        &self,
+        platform: Platform,
+        song_mid: &str,
+        filename: &str,
+        hint: Option<&OnlineTrackEntry>,
+        strict_lossless: bool,
     ) -> Result<(String, String), String> {
         let target = parse_link_target(platform, song_mid, filename, hint)?;
         let candidates: Vec<CustomSourceEntry> = self
@@ -3142,7 +3207,14 @@ impl CustomSourceStore {
         let mut errors = Vec::new();
         for src in &candidates {
             match self
-                .resolve_with_single_source(src, platform, song_mid, filename, hint)
+                .resolve_with_single_source_inner(
+                    src,
+                    platform,
+                    song_mid,
+                    filename,
+                    hint,
+                    strict_lossless,
+                )
                 .await
             {
                 Ok(res) => {
@@ -3552,6 +3624,101 @@ send(EVENT_NAMES.inited, {{
         assert!(t0.elapsed() < Duration::from_secs(2), "竞速耗时过长: {:?}", t0.elapsed());
 
         fast_srv.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn lx_sandbox_settles_inflight_init_version_check_without_deadlocking_actions() {
+        // 模拟 fish_music 初始化期间同步触发 inited 的同时发起后台 version.json 请求并保存在全局 updateTask 锁中：
+        // 若初始化结束中止 HTTP 时未调用 JS 回调，后续所有 musicUrl await updateTask 将永久死锁。
+        let version_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let version_addr = version_listener.local_addr().unwrap();
+        version_listener.set_nonblocking(true).unwrap();
+        std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < deadline {
+                if let Ok((_s, _)) = version_listener.accept() {
+                    std::thread::sleep(Duration::from_secs(2));
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        });
+
+        let api_listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let api_addr = api_listener.local_addr().unwrap();
+        api_listener.set_nonblocking(true).unwrap();
+        let api_srv = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut s = loop {
+                match api_listener.accept() {
+                    Ok((s, _)) => break s,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            };
+            s.set_nonblocking(false).unwrap();
+            let mut buf = [0u8; 512];
+            let _ = s.read(&mut buf);
+            let body = r#"{"url":"https://isure6.stream.qqmusic.qq.com/C6000039MnYb0qxYhV.m4a"}"#;
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            let _ = s.write_all(resp.as_bytes());
+        });
+
+        let script = format!(
+            r#"/**
+ * @name 初始化后台锁防死锁测试源
+ * @version 1.9.0
+ */
+const {{ EVENT_NAMES, request, on, send }} = globalThis.lx;
+let updateTask = new Promise((resolve) => {{
+  request("http://{version_addr}/version.json", {{ timeout: 8000 }}, () => {{
+    updateTask = null;
+    resolve();
+  }});
+}});
+
+on(EVENT_NAMES.request, async ({{ source, action }}) => {{
+  if (updateTask) await updateTask;
+  return new Promise((resolve, reject) => {{
+    request("http://{api_addr}/resolve", {{ timeout: 5000 }}, (err, resp) => {{
+      if (err) return reject(err);
+      resolve(resp.body.url);
+    }});
+  }});
+}});
+
+send(EVENT_NAMES.inited, {{
+  status: true,
+  sources: {{ tx: {{ name: "QQ音乐", type: "music", actions: ["musicUrl"], qualitys: ["128k", "320k", "flac"] }} }}
+}});
+"#
+        );
+
+        let dir = std::env::temp_dir().join(format!("hm-lx-initlock-{:x}", rand::random::<u64>()));
+        let store = CustomSourceStore::load(&dir, reqwest::Client::new());
+        let _entry = store.import_lx_script(script, None, None, None).await.unwrap();
+
+        // 在线试听模式允许 flac 请求回退返回 .m4a 明文流
+        let (url, key) = store
+            .resolve_music_url_for_playback(
+                Platform::QqMusic,
+                "0039MnYb0qxYhV",
+                "F0M00039MnYb0qxYhV.mflac",
+                None,
+            )
+            .await
+            .unwrap();
+        assert!(key.is_empty());
+        assert_eq!(url, "https://isure6.stream.qqmusic.qq.com/C6000039MnYb0qxYhV.m4a");
+
+        api_srv.join().unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
