@@ -83,6 +83,7 @@
     gap: 11px;
     padding: 2px 8px 18px;
     margin-bottom: 6px;
+    flex-shrink: 0;
   }
   .brand-mark {
     width: 32px;
@@ -200,8 +201,6 @@
   .release-notes-box {
     background: #ffffff;
     padding: 14px 16px;
-    max-height: 300px;
-    overflow-y: auto;
     font-size: 13px;
     line-height: 1.68;
     color: var(--ink-2);
@@ -362,7 +361,8 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    flex: 1;
+    flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
   }
   .nav-spacer { height: 10px; }
@@ -431,6 +431,7 @@
     border-top: 1px solid var(--line);
     padding-top: 12px;
     margin-top: 8px;
+    flex-shrink: 0;
   }
   .sidebar-action {
     width: 100%;
@@ -1591,7 +1592,7 @@
     transition: opacity 0.14s ease;
   }
 
-  /* Glassy Modals */
+  /* Glassy Modals with Sticky Header & Sticky Bottom Footer */
   .modal-mask {
     position: fixed;
     inset: 0;
@@ -1602,26 +1603,63 @@
     align-items: center;
     justify-content: center;
     z-index: 1000;
-    padding: 16px;
+    padding: 14px;
   }
   .modal {
     background: #ffffff;
     border-radius: 16px;
     max-width: 520px;
     width: 100%;
-    padding: 22px 24px;
-    max-height: 86vh;
+    padding: 20px 24px;
+    max-height: min(calc(100vh - 28px), 700px);
     display: flex;
     flex-direction: column;
+    overflow: hidden;
     border: 1px solid var(--line);
     box-shadow: var(--shadow-modal);
     animation: fadeSlideIn 0.16s ease-out;
+  }
+  .modal.modal-structured {
+    padding: 0;
   }
   .modal h3 {
     margin: 0 0 14px;
     font-size: 16px;
     font-weight: 650;
     letter-spacing: -0.015em;
+  }
+  .modal-header {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 16px 22px 13px;
+    border-bottom: 1px solid var(--line-soft);
+    background: #ffffff;
+  }
+  .modal-header h3 {
+    margin: 0;
+  }
+  .modal-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 14px 22px 16px;
+  }
+  .modal-footer {
+    flex-shrink: 0;
+    padding: 12px 22px 15px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-rail);
+  }
+  @media (max-height: 560px) {
+    .modal-mask { padding: 8px; }
+    .modal { max-height: calc(100vh - 16px); border-radius: 13px; }
+    .modal-header { padding: 12px 18px 10px; }
+    .modal-body { padding: 11px 18px 12px; }
+    .modal-footer { padding: 10px 18px 12px; }
   }
 
   .segmented {
@@ -1737,9 +1775,11 @@
   @media (max-width: 760px) {
     .app-shell { flex-direction: column; height: auto; min-height: 100vh; overflow: visible; }
     .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--line); padding: 12px 14px; }
-    .nav-group-label, .nav-spacer, .sidebar-footer { display: none; }
+    .nav-group-label, .nav-spacer { display: none; }
     .nav-list { flex-direction: row; overflow-x: auto; gap: 4px; }
     .nav-btn { width: auto; white-space: nowrap; }
+    .sidebar-footer { flex-direction: row !important; padding-top: 9px; margin-top: 8px; }
+    .sidebar-action { flex: 1; padding: 7px 10px; font-size: 12px; }
     .main-area { height: auto; padding: 20px 16px 40px; }
     .daily-grid { grid-template-columns: 1fr; }
     .search-bar { flex-wrap: wrap; }
@@ -2362,18 +2402,22 @@
 
 <!-- 文件夹选择弹窗 -->
 <div class="modal-mask" id="dirModal" onclick="if(event.target===this)closeDirBrowser()">
-  <div class="modal">
-    <h3>选择飞牛 NAS 下载目录</h3>
-    <div id="modalDetectedBox" style="margin-bottom:10px;"></div>
-    <div class="input-row">
-      <input type="text" id="browserCurrentPath" placeholder="/vol1/1000/Music" onkeydown="if(event.key==='Enter')browseDir(this.value)" />
-      <button class="btn btn-sm" onclick="browseDir(document.getElementById('browserCurrentPath').value)">跳转</button>
-      <button class="btn btn-sm" onclick="mkdirInBrowser()">新建</button>
+  <div class="modal modal-structured">
+    <div class="modal-header">
+      <h3>选择飞牛 NAS 下载目录</h3>
     </div>
-    <div class="breadcrumbs" id="dirBreadcrumbs"></div>
-    <div class="dir-list" id="dirListBox"></div>
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap;">
-      <span class="hint">点击目录进入下级，确认后点选定</span>
+    <div class="modal-body">
+      <div id="modalDetectedBox" style="margin-bottom:10px;"></div>
+      <div class="input-row">
+        <input type="text" id="browserCurrentPath" placeholder="/vol1/1000/Music" onkeydown="if(event.key==='Enter')browseDir(this.value)" />
+        <button class="btn btn-sm" onclick="browseDir(document.getElementById('browserCurrentPath').value)">跳转</button>
+        <button class="btn btn-sm" onclick="mkdirInBrowser()">新建</button>
+      </div>
+      <div class="breadcrumbs" id="dirBreadcrumbs"></div>
+      <div class="dir-list" id="dirListBox" style="max-height:240px;"></div>
+    </div>
+    <div class="modal-footer" style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <span class="hint" style="margin-top:0;">点击目录进入下级，确认后点选定</span>
       <div style="display:flex;gap:8px;">
         <button class="btn" onclick="closeDirBrowser()">取消</button>
         <button class="btn btn-primary" onclick="confirmDirSelection()">选定此目录</button>
@@ -2384,24 +2428,28 @@
 
 <!-- 平台扫码 / 凭据认证弹窗 -->
 <div class="modal-mask" id="loginModal" onclick="if(event.target===this)closeLoginModal()">
-  <div class="modal">
-    <h3 id="loginModalTitle">音源账号认证</h3>
-    <div class="segmented">
-      <button class="seg-btn active" id="btnModeQr" onclick="switchLoginMode('qr')">手机扫码登录</button>
-      <button class="seg-btn" id="btnModeManual" onclick="switchLoginMode('manual')">手动填入凭据</button>
+  <div class="modal modal-structured">
+    <div class="modal-header">
+      <h3 id="loginModalTitle">音源账号认证</h3>
     </div>
-    <div id="loginQrPane" class="qr-box">
-      <div id="qrImgWrap">正在生成二维码...</div>
-      <div class="hint" id="qrStatusTip" style="margin-top:10px;font-size:13px;">请打开对应手机音乐 App 扫码</div>
-      <div style="margin-top:12px;"><button class="btn btn-sm" onclick="startQrSession()">刷新二维码</button></div>
-    </div>
-    <div id="loginManualPane" class="hidden">
-      <div id="manualFields"></div>
-      <div style="margin-top:14px;">
-        <button class="btn btn-primary" style="width:100%" onclick="submitManualLogin()">验证并保存</button>
+    <div class="modal-body">
+      <div class="segmented">
+        <button class="seg-btn active" id="btnModeQr" onclick="switchLoginMode('qr')">手机扫码登录</button>
+        <button class="seg-btn" id="btnModeManual" onclick="switchLoginMode('manual')">手动填入凭据</button>
+      </div>
+      <div id="loginQrPane" class="qr-box">
+        <div id="qrImgWrap">正在生成二维码...</div>
+        <div class="hint" id="qrStatusTip" style="margin-top:10px;font-size:13px;">请打开对应手机音乐 App 扫码</div>
+        <div style="margin-top:12px;"><button class="btn btn-sm" onclick="startQrSession()">刷新二维码</button></div>
+      </div>
+      <div id="loginManualPane" class="hidden">
+        <div id="manualFields"></div>
+        <div style="margin-top:14px;">
+          <button class="btn btn-primary" style="width:100%" onclick="submitManualLogin()">验证并保存</button>
+        </div>
       </div>
     </div>
-    <div style="display:flex;justify-content:flex-end;margin-top:16px;">
+    <div class="modal-footer" style="display:flex;justify-content:flex-end;">
       <button class="btn" onclick="closeLoginModal()">关闭</button>
     </div>
   </div>
@@ -2409,43 +2457,46 @@
 
 <!-- 洛雪 (LX Music) .js 音源导入弹窗 -->
 <div class="modal-mask" id="lxImportModal" onclick="if(event.target===this)closeLxImportModal()">
-  <div class="modal" style="max-width:560px;">
-    <h3>导入洛雪（LX Music）自定义音源</h3>
-    <div class="segmented">
-      <button class="seg-btn active" id="lxTabFile" onclick="switchLxImportMode('file')">上传 .js 文件</button>
-      <button class="seg-btn" id="lxTabUrl" onclick="switchLxImportMode('url')">在线链接导入</button>
-      <button class="seg-btn" id="lxTabPaste" onclick="switchLxImportMode('paste')">粘贴脚本代码</button>
+  <div class="modal modal-structured" style="max-width:560px;">
+    <div class="modal-header">
+      <h3>导入洛雪（LX Music）自定义音源</h3>
     </div>
+    <div class="modal-body">
+      <div class="segmented">
+        <button class="seg-btn active" id="lxTabFile" onclick="switchLxImportMode('file')">上传 .js 文件</button>
+        <button class="seg-btn" id="lxTabUrl" onclick="switchLxImportMode('url')">在线链接导入</button>
+        <button class="seg-btn" id="lxTabPaste" onclick="switchLxImportMode('paste')">粘贴脚本代码</button>
+      </div>
 
-    <div id="lxPaneFile">
-      <input type="file" id="lxFileInput" accept=".js,text/javascript,application/javascript" class="hidden" onchange="onLxFilePicked(event)" />
-      <div class="file-dropzone" id="lxDropzone" onclick="document.getElementById('lxFileInput').click()">
-        <div style="font-weight:600;color:var(--ink);margin-bottom:4px;" id="lxPickedFileTitle">点击选择或拖拽洛雪 .js 音源文件到此处</div>
-        <div class="hint" id="lxPickedFileHint">支持标准 LX Music Desktop / Mobile 自定义源脚本（UTF-8 编码，含 globalThis.lx / window.lx）</div>
+      <div id="lxPaneFile">
+        <input type="file" id="lxFileInput" accept=".js,text/javascript,application/javascript" class="hidden" onchange="onLxFilePicked(event)" />
+        <div class="file-dropzone" id="lxDropzone" onclick="document.getElementById('lxFileInput').click()">
+          <div style="font-weight:600;color:var(--ink);margin-bottom:4px;" id="lxPickedFileTitle">点击选择或拖拽洛雪 .js 音源文件到此处</div>
+          <div class="hint" id="lxPickedFileHint">支持标准 LX Music Desktop / Mobile 自定义源脚本（UTF-8 编码，含 globalThis.lx / window.lx）</div>
+        </div>
+      </div>
+
+      <div id="lxPaneUrl" class="hidden">
+        <div class="field">
+          <label class="field-label">音源脚本直链 URL</label>
+          <input type="text" id="lxImportUrl" placeholder="https://example.com/lx-custom-source.js" />
+          <div class="hint">请填入可直接下载 <code>.js</code> 源码的 Raw 链接；导入后支持在列表内一键拉取更新</div>
+        </div>
+      </div>
+
+      <div id="lxPanePaste" class="hidden">
+        <div class="field">
+          <label class="field-label">洛雪 .js 脚本源码</label>
+          <textarea id="lxImportCode" rows="8" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;" placeholder="/**&#10; * @name 自定义音源&#10; * @version 1.0.0&#10; */&#10;const { EVENT_NAMES, on, send, request } = globalThis.lx; ..."></textarea>
+        </div>
+      </div>
+
+      <div class="field" style="margin-top:12px;">
+        <label class="field-label">自定义显示名称（选填，留空自动读取脚本 @name）</label>
+        <input type="text" id="lxOverrideName" placeholder="留空使用脚本头部 @name 名称" />
       </div>
     </div>
-
-    <div id="lxPaneUrl" class="hidden">
-      <div class="field">
-        <label class="field-label">音源脚本直链 URL</label>
-        <input type="text" id="lxImportUrl" placeholder="https://example.com/lx-custom-source.js" />
-        <div class="hint">请填入可直接下载 <code>.js</code> 源码的 Raw 链接；导入后支持在列表内一键拉取更新</div>
-      </div>
-    </div>
-
-    <div id="lxPanePaste" class="hidden">
-      <div class="field">
-        <label class="field-label">洛雪 .js 脚本源码</label>
-        <textarea id="lxImportCode" rows="8" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;" placeholder="/**&#10; * @name 自定义音源&#10; * @version 1.0.0&#10; */&#10;const { EVENT_NAMES, on, send, request } = globalThis.lx; ..."></textarea>
-      </div>
-    </div>
-
-    <div class="field" style="margin-top:12px;">
-      <label class="field-label">自定义显示名称（选填，留空自动读取脚本 @name）</label>
-      <input type="text" id="lxOverrideName" placeholder="留空使用脚本头部 @name 名称" />
-    </div>
-
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;">
       <button class="btn" type="button" onclick="closeLxImportModal()">取消</button>
       <button class="btn btn-primary" type="button" id="btnSubmitLxImport" onclick="submitLxImport()">验证并导入</button>
     </div>
@@ -2454,69 +2505,72 @@
 
 <!-- 第三方 HTTP API 音源添加 / 编辑弹窗 -->
 <div class="modal-mask" id="httpSourceModal" onclick="if(event.target===this)closeHttpSourceModal()">
-  <div class="modal" style="max-width:580px;overflow-y:auto;">
-    <h3 id="httpModalTitle">添加第三方 HTTP 接口音源</h3>
-    <div style="margin-bottom:12px;">
-      <span class="hint" style="display:block;margin-bottom:6px;">快捷填入常见接口模板：</span>
-      <div class="preset-group">
-        <button class="chip" type="button" onclick="applyHttpSourcePreset('lx_server')">洛雪 API Server (/url/{lx_source}/{songmid}/{lx_quality})</button>
-        <button class="chip" type="button" onclick="applyHttpSourcePreset('query_json')">通用查询接口 (?source={lx_source}&amp;id={songmid}&amp;br={lx_quality})</button>
+  <div class="modal modal-structured" style="max-width:580px;">
+    <div class="modal-header">
+      <h3 id="httpModalTitle">添加第三方 HTTP 接口音源</h3>
+    </div>
+    <div class="modal-body">
+      <div style="margin-bottom:12px;">
+        <span class="hint" style="display:block;margin-bottom:6px;">快捷填入常见接口模板：</span>
+        <div class="preset-group">
+          <button class="chip" type="button" onclick="applyHttpSourcePreset('lx_server')">洛雪 API Server (/url/{lx_source}/{songmid}/{lx_quality})</button>
+          <button class="chip" type="button" onclick="applyHttpSourcePreset('query_json')">通用查询接口 (?source={lx_source}&amp;id={songmid}&amp;br={lx_quality})</button>
+        </div>
+      </div>
+
+      <input type="hidden" id="httpSrcId" value="" />
+      <div class="field">
+        <label class="field-label">音源名称</label>
+        <input type="text" id="httpSrcName" placeholder="例如：自建 lx-music-api-server" />
+      </div>
+
+      <div class="field">
+        <label class="field-label">请求方法与接口 URL 模板</label>
+        <div class="input-row">
+          <select id="httpSrcMethod" style="width:105px;flex-shrink:0;">
+            <option value="GET">GET</option>
+            <option value="POST">POST</option>
+          </select>
+          <input type="text" id="httpSrcUrl" placeholder="https://api.example.com/url/{lx_source}/{songmid}/{lx_quality}" />
+        </div>
+        <div class="hint">
+          可用变量：<code>{lx_source}</code>(kw/tx/wy/kg/mg)、<code>{platform}</code>、<code>{songmid}</code>、<code>{id}</code>、<code>{hash}</code>(酷狗)、<code>{media_mid}</code>(QQ)、<code>{copyright_id}</code>(咪咕)、<code>{lx_quality}</code>(128k/320k/flac/flac24bit)、<code>{br}</code>(128/320/999/2000)
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-label">适用平台</label>
+        <div class="check-pill-group" id="httpPlatChecks">
+          <label class="check-pill"><input type="checkbox" value="kuwo" checked />酷我 (kw)</label>
+          <label class="check-pill"><input type="checkbox" value="qqmusic" checked />QQ音乐 (tx)</label>
+          <label class="check-pill"><input type="checkbox" value="netease" checked />网易云 (wy)</label>
+          <label class="check-pill"><input type="checkbox" value="kugou" checked />酷狗 (kg)</label>
+          <label class="check-pill"><input type="checkbox" value="migu" checked />咪咕 (mg)</label>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-label">支持音质档位</label>
+        <div class="check-pill-group" id="httpQualityChecks">
+          <label class="check-pill"><input type="checkbox" value="hires" checked />Hi-Res (flac24bit)</label>
+          <label class="check-pill"><input type="checkbox" value="flac" checked />FLAC 无损</label>
+          <label class="check-pill"><input type="checkbox" value="320kmp3" checked />320k MP3</label>
+          <label class="check-pill"><input type="checkbox" value="128kmp3" checked />128k MP3</label>
+          <label class="check-pill"><input type="checkbox" value="臻品母带" />臻品/超清母带</label>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-label">自定义请求头（选填，每行一个 <code>Header: Value</code>，如 <code>X-Request-Key: your_key</code>）</label>
+        <textarea id="httpSrcHeaders" rows="2" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;" placeholder="X-Request-Key: share-v2"></textarea>
+      </div>
+
+      <div class="field">
+        <label class="field-label">响应音频链接 JSON 字段路径（选填，留空自动识别 url / data.url / 302 重定向）</label>
+        <input type="text" id="httpSrcRespPath" placeholder="留空自动识别（如 data.url）" />
       </div>
     </div>
-
-    <input type="hidden" id="httpSrcId" value="" />
-    <div class="field">
-      <label class="field-label">音源名称</label>
-      <input type="text" id="httpSrcName" placeholder="例如：自建 lx-music-api-server" />
-    </div>
-
-    <div class="field">
-      <label class="field-label">请求方法与接口 URL 模板</label>
-      <div class="input-row">
-        <select id="httpSrcMethod" style="width:105px;flex-shrink:0;">
-          <option value="GET">GET</option>
-          <option value="POST">POST</option>
-        </select>
-        <input type="text" id="httpSrcUrl" placeholder="https://api.example.com/url/{lx_source}/{songmid}/{lx_quality}" />
-      </div>
-      <div class="hint">
-        可用变量：<code>{lx_source}</code>(kw/tx/wy/kg/mg)、<code>{platform}</code>、<code>{songmid}</code>、<code>{id}</code>、<code>{hash}</code>(酷狗)、<code>{media_mid}</code>(QQ)、<code>{copyright_id}</code>(咪咕)、<code>{lx_quality}</code>(128k/320k/flac/flac24bit)、<code>{br}</code>(128/320/999/2000)
-      </div>
-    </div>
-
-    <div class="field">
-      <label class="field-label">适用平台</label>
-      <div class="check-pill-group" id="httpPlatChecks">
-        <label class="check-pill"><input type="checkbox" value="kuwo" checked />酷我 (kw)</label>
-        <label class="check-pill"><input type="checkbox" value="qqmusic" checked />QQ音乐 (tx)</label>
-        <label class="check-pill"><input type="checkbox" value="netease" checked />网易云 (wy)</label>
-        <label class="check-pill"><input type="checkbox" value="kugou" checked />酷狗 (kg)</label>
-        <label class="check-pill"><input type="checkbox" value="migu" checked />咪咕 (mg)</label>
-      </div>
-    </div>
-
-    <div class="field">
-      <label class="field-label">支持音质档位</label>
-      <div class="check-pill-group" id="httpQualityChecks">
-        <label class="check-pill"><input type="checkbox" value="hires" checked />Hi-Res (flac24bit)</label>
-        <label class="check-pill"><input type="checkbox" value="flac" checked />FLAC 无损</label>
-        <label class="check-pill"><input type="checkbox" value="320kmp3" checked />320k MP3</label>
-        <label class="check-pill"><input type="checkbox" value="128kmp3" checked />128k MP3</label>
-        <label class="check-pill"><input type="checkbox" value="臻品母带" />臻品/超清母带</label>
-      </div>
-    </div>
-
-    <div class="field">
-      <label class="field-label">自定义请求头（选填，每行一个 <code>Header: Value</code>，如 <code>X-Request-Key: your_key</code>）</label>
-      <textarea id="httpSrcHeaders" rows="2" style="font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;" placeholder="X-Request-Key: share-v2"></textarea>
-    </div>
-
-    <div class="field">
-      <label class="field-label">响应音频链接 JSON 字段路径（选填，留空自动识别 url / data.url / 302 重定向）</label>
-      <input type="text" id="httpSrcRespPath" placeholder="留空自动识别（如 data.url）" />
-    </div>
-
-    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:16px;">
+    <div class="modal-footer" style="display:flex;justify-content:flex-end;gap:8px;">
       <button class="btn" type="button" onclick="closeHttpSourceModal()">取消</button>
       <button class="btn btn-primary" type="button" id="btnSubmitHttpSource" onclick="submitHttpSource()">保存接口音源</button>
     </div>
@@ -2525,35 +2579,38 @@
 
 <!-- 版本更新检测与 .fpk 下载弹窗 -->
 <div class="modal-mask" id="updateModal" onclick="if(event.target===this)closeUpdateModal()">
-  <div class="modal" style="max-width:620px;">
-    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
-      <h3 style="margin:0;">版本信息与 GitHub 更新</h3>
+  <div class="modal modal-structured" style="max-width:620px;">
+    <div class="modal-header">
+      <h3>版本信息与 GitHub 更新</h3>
       <button class="btn btn-sm" type="button" id="btnForceCheckUpdate" onclick="checkGithubUpdate(true, true)">重新检查</button>
     </div>
 
-    <div class="card" style="padding:13px 15px;background:var(--bg-rail);box-shadow:none;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-        <div>
-          <div class="hint" style="margin-top:0;">当前已安装版本</div>
-          <div style="font-size:15px;font-weight:650;color:var(--ink);margin-top:2px;" id="updCurrentVerText">--</div>
-        </div>
-        <div style="text-align:right;">
-          <div class="hint" style="margin-top:0;">GitHub 最新版本</div>
-          <div style="font-size:15px;font-weight:650;margin-top:2px;" id="updLatestVerText">检测中...</div>
+    <div class="modal-body">
+      <div class="card" style="padding:12px 15px;background:var(--bg-rail);box-shadow:none;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+          <div>
+            <div class="hint" style="margin-top:0;">当前已安装版本</div>
+            <div style="font-size:15px;font-weight:650;color:var(--ink);margin-top:2px;" id="updCurrentVerText">--</div>
+          </div>
+          <div style="text-align:right;">
+            <div class="hint" style="margin-top:0;">GitHub 最新版本</div>
+            <div style="font-size:15px;font-weight:650;margin-top:2px;" id="updLatestVerText">检测中...</div>
+          </div>
         </div>
       </div>
+
+      <div id="updBodyArea" style="margin-top:11px;"></div>
     </div>
 
-    <div id="updBodyArea" style="margin-top:12px;"></div>
-
-    <div class="hint" style="margin-top:8px;">
-      升级说明：下载对应架构的 <code>.fpk</code> 文件后，打开飞牛 NAS「应用中心 → 手动安装」直接上传覆盖安装即可，现有的保存目录、平台登录凭据与自定义音源均会自动保留。
-    </div>
-
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:16px;flex-wrap:wrap;">
-      <a class="btn btn-sm" id="updRepoLink" href="https://github.com/innboom/hotmusic-fnos/releases" target="_blank" rel="noopener noreferrer">打开 GitHub Releases</a>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;" id="updPrimaryActions">
-        <button class="btn" type="button" onclick="closeUpdateModal()">关闭</button>
+    <div class="modal-footer">
+      <div class="hint" style="margin:0 0 10px;">
+        升级说明：下载对应架构的 <code>.fpk</code> 文件后，打开飞牛 NAS「应用中心 → 手动安装」直接上传覆盖安装即可，现有的保存目录、平台登录凭据与自定义音源均会自动保留。
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <a class="btn btn-sm" id="updRepoLink" href="https://github.com/innboom/hotmusic-fnos/releases" target="_blank" rel="noopener noreferrer">打开 GitHub Releases</a>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;" id="updPrimaryActions">
+          <button class="btn" type="button" onclick="closeUpdateModal()">关闭</button>
+        </div>
       </div>
     </div>
   </div>
