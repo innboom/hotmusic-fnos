@@ -273,7 +273,11 @@ pub fn build_fnmusic_track_vo(entry: &OnlineTrackEntry, show_source_prefix: bool
     };
 
     let duration_ms = entry.duration_s.saturating_mul(1000);
-    let top_q = select_top_quality(&entry.qualities);
+    let top_q = entry
+        .qualities
+        .iter()
+        .find(|q| q.quality == entry.top_quality)
+        .or_else(|| select_top_quality(&entry.qualities));
     let (play_format, mut file_size) = format_from_quality_item(top_q);
     if let Some(saved) = entry.saved_path.as_deref() {
         if let Ok(meta) = std::fs::metadata(saved) {

@@ -161,6 +161,8 @@ struct SearchPoolKey {
     keyword: String,
     platforms: Vec<String>,
     excluded_extensions: Vec<String>,
+    disabled_qualities: Vec<String>,
+    min_size_bytes: u64,
     artist_separator: String,
 }
 
@@ -758,6 +760,17 @@ impl AppRuntime {
         let prev = self.env.get();
         let saved = self.env.update(next)?;
         self.engine.set_concurrency(saved.max_concurrent);
+        if prev.enabled_platforms != saved.enabled_platforms
+            || prev.excluded_extensions != saved.excluded_extensions
+            || prev.disabled_qualities != saved.disabled_qualities
+            || prev.quality_downgrade_order != saved.quality_downgrade_order
+            || prev.search_size_filter_enabled != saved.search_size_filter_enabled
+            || prev.effective_search_min_size_bytes() != saved.effective_search_min_size_bytes()
+            || prev.search_limit_per_platform != saved.search_limit_per_platform
+            || prev.artist_separator != saved.artist_separator
+        {
+            self.clear_search_pools();
+        }
         if prev.daily_recommend_platform != saved.daily_recommend_platform {
             self.playlists.clear_cached_daily();
         }
@@ -1084,10 +1097,13 @@ impl AppRuntime {
         };
 
         let settings = self.env.get();
+        let min_size_bytes = settings.effective_search_min_size_bytes();
         let pool_key = SearchPoolKey {
             keyword: kw.to_string(),
             platforms: platforms_to_query.clone(),
             excluded_extensions: settings.excluded_extensions.clone(),
+            disabled_qualities: settings.disabled_qualities.clone(),
+            min_size_bytes,
             artist_separator: settings.artist_separator.clone(),
         };
 
@@ -1114,7 +1130,12 @@ impl AppRuntime {
             }
             map.entry(pool_key.clone())
                 .or_insert_with(|| {
-                    let batch_limit = SEARCH_UPSTREAM_BATCH.max(settings.search_limit_per_platform).min(50);
+                    let base_batch = if min_size_bytes > 0 {
+                        50
+                    } else {
+                        SEARCH_UPSTREAM_BATCH
+                    };
+                    let batch_limit = base_batch.max(settings.search_limit_per_platform).min(50);
                     let cursors = platforms_to_query
                         .iter()
                         .map(|p| SourceCursor {
@@ -1145,6 +1166,12 @@ impl AppRuntime {
         let backend = self.search_backend.read().unwrap().clone();
         let netease_cookie = self.netease_store.cookie().unwrap_or_default();
 
+        let max_rounds_this_call = if min_size_bytes > 0 {
+            2
+        } else {
+            SEARCH_MAX_ROUNDS_PER_REQUEST
+        };
+        let max_empty_rounds = if min_size_bytes > 0 { 2 } else { 3 };
         let mut rounds_this_call = 0u32;
         let mut consecutive_empty_rounds = 0u32;
 
@@ -1158,7 +1185,7 @@ impl AppRuntime {
                 }
                 break;
             }
-            if rounds_this_call >= SEARCH_MAX_ROUNDS_PER_REQUEST {
+            if rounds_this_call >= max_rounds_this_call {
                 break;
             }
 
@@ -1226,7 +1253,7 @@ impl AppRuntime {
                                 if pool.raw_seen_guids.insert(raw_entry.guid.clone()) {
                                     new_raw_count += 1;
                                 }
-                                if let Some(valid) = settings.filter_track_entry(raw_entry) {
+                                if let Some(valid) = settings.filter_search_track_entry(raw_entry) {
                                     filtered_list.push(valid);
                                 }
                             }
@@ -1291,7 +1318,7 @@ impl AppRuntime {
 
             if round_new_items.is_empty() {
                 consecutive_empty_rounds += 1;
-                if consecutive_empty_rounds >= 3 {
+                if consecutive_empty_rounds >= max_empty_rounds {
                     break;
                 }
             } else {

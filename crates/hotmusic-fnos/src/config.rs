@@ -115,6 +115,10 @@ fn default_feiniu_search_result_limit() -> u32 {
     60
 }
 
+fn default_search_min_size_mb() -> f64 {
+    30.0
+}
+
 fn default_daily_recommend_platform() -> String {
     String::new()
 }
@@ -193,6 +197,12 @@ pub struct FnOsSettings {
     /// 飞牛音乐官方网页版单曲无参搜索单次返回的最大合计条数（15..=200，默认 60）。
     #[serde(default = "default_feiniu_search_result_limit")]
     pub feiniu_search_result_limit: u32,
+    /// 是否启用搜索结果文件大小过滤（0 耗时利用搜索响应自带的 `size` 元数据筛除低体积/低码率曲目，默认关闭）。
+    #[serde(default = "default_false")]
+    pub search_size_filter_enabled: bool,
+    /// 搜索结果最小文件体积阈值（单位 MB，1.0..=500.0，默认 30.0 MB）。
+    #[serde(default = "default_search_min_size_mb")]
+    pub search_min_size_mb: f64,
     /// 是否在飞牛音乐「歌单」中启用「每日推荐」歌单。
     #[serde(default = "default_true")]
     pub daily_recommend_enabled: bool,
@@ -233,6 +243,8 @@ impl Default for FnOsSettings {
             search_limit_per_platform: default_search_limit(),
             feiniu_search_deep_page: true,
             feiniu_search_result_limit: default_feiniu_search_result_limit(),
+            search_size_filter_enabled: false,
+            search_min_size_mb: default_search_min_size_mb(),
             daily_recommend_enabled: true,
             daily_recommend_platform: default_daily_recommend_platform(),
             enable_download_playlist: true,
@@ -318,6 +330,10 @@ impl FnOsSettings {
         self.max_concurrent = self.max_concurrent.clamp(1, 10);
         self.search_limit_per_platform = self.search_limit_per_platform.clamp(5, 50);
         self.feiniu_search_result_limit = self.feiniu_search_result_limit.clamp(15, 300);
+        if !self.search_min_size_mb.is_finite() || self.search_min_size_mb <= 0.0 {
+            self.search_min_size_mb = default_search_min_size_mb();
+        }
+        self.search_min_size_mb = (self.search_min_size_mb.clamp(1.0, 500.0) * 10.0).round() / 10.0;
         if !DAILY_RECOMMEND_PLATFORMS.contains(&self.daily_recommend_platform.as_str()) {
             self.daily_recommend_platform = default_daily_recommend_platform();
         }
@@ -380,6 +396,15 @@ impl FnOsSettings {
         qualities.first()
     }
 
+    /// 当前生效的搜索结果最小文件大小阈值（字节）；未开启大小过滤时返回 `0`。
+    pub fn effective_search_min_size_bytes(&self) -> u64 {
+        if self.search_size_filter_enabled && self.search_min_size_mb.is_finite() && self.search_min_size_mb > 0.0 {
+            (self.search_min_size_mb * 1024.0 * 1024.0).round() as u64
+        } else {
+            0
+        }
+    }
+
     /// 根据排除后缀过滤曲目的可用音质；若该歌曲所有音质后缀均被排除则返回 `None`（直接排除该歌曲）。
     pub fn filter_track_entry(&self, mut entry: OnlineTrackEntry) -> Option<OnlineTrackEntry> {
         if !self.excluded_extensions.is_empty() {
@@ -392,6 +417,45 @@ impl FnOsSettings {
         }
         if let Some(top) = self.select_preferred_top_quality(&entry.qualities) {
             entry.top_quality = top.quality.clone();
+        }
+        Some(entry)
+    }
+
+    /// 搜索链路专用过滤：先执行排除后缀过滤，再按可选开启的「最小文件大小阈值（0 耗时元数据筛选）」过滤曲目。
+    /// 保留曲目内其余档位不变以确保飞牛音乐轻量在线试听不受影响，同时将展示的 `top_quality` 对齐到满足体积阈值的最高优先档位。
+    pub fn filter_search_track_entry(&self, entry: OnlineTrackEntry) -> Option<OnlineTrackEntry> {
+        let mut entry = self.filter_track_entry(entry)?;
+        let min_bytes = self.effective_search_min_size_bytes();
+        if min_bytes > 0 {
+            let has_any_enabled = entry
+                .qualities
+                .iter()
+                .any(|q| !self.disabled_qualities.iter().any(|d| d == &q.quality));
+            let matched_top = self
+                .quality_downgrade_order
+                .iter()
+                .filter(|tier| {
+                    !has_any_enabled || !self.disabled_qualities.iter().any(|d| d == *tier)
+                })
+                .find_map(|tier| {
+                    entry
+                        .qualities
+                        .iter()
+                        .find(|q| &q.quality == tier && q.size >= min_bytes)
+                })
+                .or_else(|| {
+                    entry.qualities.iter().find(|q| {
+                        (!has_any_enabled
+                            || !self.disabled_qualities.iter().any(|d| d == &q.quality))
+                            && q.size >= min_bytes
+                    })
+                });
+            match matched_top {
+                Some(top) => {
+                    entry.top_quality = top.quality.clone();
+                }
+                None => return None,
+            }
         }
         Some(entry)
     }

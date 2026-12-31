@@ -1401,3 +1401,218 @@ send(EVENT_NAMES.inited, {{
 
     let _ = std::fs::remove_dir_all(tmp_root);
 }
+
+#[tokio::test]
+async fn search_file_size_metadata_filter_toggle_and_custom_mb_work() {
+    let tmp_root = std::env::temp_dir().join(format!("hotmusic_size_filter_test_{:x}", rand::random::<u64>()));
+    let data_dir = tmp_root.join("data");
+    std::fs::create_dir_all(&data_dir).unwrap();
+
+    let upstream = Arc::new(UpstreamClient::new(None));
+    let runtime = AppRuntime::start(data_dir, upstream).unwrap();
+
+    struct MixedBitrateSearchStub;
+    impl OnlineSearchBackend for MixedBitrateSearchStub {
+        fn search_page(
+            &self,
+            _platform: String,
+            _separator: String,
+            _keyword: String,
+            page: u32,
+            _limit: u32,
+            _netease_cookie: String,
+        ) -> BoxFuture<'static, Result<RawPlatformSearchPage, String>> {
+            Box::pin(async move {
+                if page > 1 {
+                    return Ok(RawPlatformSearchPage {
+                        songs: vec![],
+                        has_more: false,
+                        total: Some(3),
+                    });
+                }
+                let songs = vec![
+                    json!({
+                        "mid": "kw_small_mp3",
+                        "id": 10001,
+                        "title": "仅压缩有损版",
+                        "artist": "测试歌手",
+                        "album": "测试专辑",
+                        "duration": 240,
+                        "qualities": [
+                            { "quality": "320kmp3", "filename": "10001_320kmp3.mp3", "size": 9 * 1024 * 1024 }
+                        ]
+                    }),
+                    json!({
+                        "mid": "kw_std_flac_22m",
+                        "id": 10002,
+                        "title": "普通16bit无损版",
+                        "artist": "测试歌手",
+                        "album": "测试专辑",
+                        "duration": 240,
+                        "qualities": [
+                            { "quality": "flac", "filename": "10002_flac.flac", "size": 22 * 1024 * 1024 },
+                            { "quality": "320kmp3", "filename": "10002_320kmp3.mp3", "size": 9 * 1024 * 1024 }
+                        ]
+                    }),
+                    json!({
+                        "mid": "kw_hires_56m",
+                        "id": 10003,
+                        "title": "高码率24bit母带版",
+                        "artist": "测试歌手",
+                        "album": "测试专辑",
+                        "duration": 240,
+                        "qualities": [
+                            { "quality": "hires", "filename": "10003_hires.flac", "size": 56 * 1024 * 1024 },
+                            { "quality": "flac", "filename": "10003_flac.flac", "size": 24 * 1024 * 1024 },
+                            { "quality": "320kmp3", "filename": "10003_320kmp3.mp3", "size": 9 * 1024 * 1024 }
+                        ]
+                    }),
+                ];
+                Ok(RawPlatformSearchPage {
+                    songs,
+                    has_more: false,
+                    total: Some(3),
+                })
+            })
+        }
+    }
+    runtime.set_search_backend(Arc::new(MixedBitrateSearchStub));
+
+    let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy_addr = proxy_listener.local_addr().unwrap().to_string();
+    let rt_p = runtime.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = proxy_listener.accept().await else { break };
+            let rt_c = rt_p.clone();
+            tokio::spawn(async move {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(s), service_fn(move |r| handle_proxy_request(r, rt_c.clone())))
+                    .await;
+            });
+        }
+    });
+
+    let admin_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let admin_addr = admin_listener.local_addr().unwrap().to_string();
+    let rt_a = runtime.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((s, _)) = admin_listener.accept().await else { break };
+            let rt_c = rt_a.clone();
+            tokio::spawn(async move {
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(TokioIo::new(s), service_fn(move |r| handle_admin_request(r, rt_c.clone())))
+                    .await;
+            });
+        }
+    });
+
+    // 1. 默认未开启大小过滤时：3 首全部返回
+    let def_cfg = runtime.env.get();
+    assert!(!def_cfg.search_size_filter_enabled);
+    assert_eq!(def_cfg.search_min_size_mb, 30.0);
+
+    let (st1, srch1) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/test/search",
+        Some(json!({ "keyword": "音质过滤测试", "page": 1, "pageSize": 20 })),
+        None,
+    )
+    .await;
+    assert_eq!(st1, StatusCode::OK);
+    assert_eq!(srch1["tracks"].as_array().unwrap().len(), 3);
+
+    // 2. 开启大小过滤并配置阈值为 35 MB：仅保留 56 MB 的高码率 24bit 曲目（22 MB 普通 FLAC 与 9 MB MP3 被零耗时筛除）
+    let mut cfg = runtime.env.get();
+    cfg.search_size_filter_enabled = true;
+    cfg.search_min_size_mb = 35.0;
+    let (st_save1, saved_res1) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(serde_json::to_value(&cfg).unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(st_save1, StatusCode::OK);
+    assert_eq!(saved_res1["settings"]["searchSizeFilterEnabled"], true);
+    assert_eq!(saved_res1["settings"]["searchMinSizeMb"], 35.0);
+
+    let (st2, srch2) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/test/search",
+        Some(json!({ "keyword": "音质过滤测试", "page": 1, "pageSize": 20 })),
+        None,
+    )
+    .await;
+    assert_eq!(st2, StatusCode::OK);
+    let tracks_35m = srch2["tracks"].as_array().unwrap();
+    assert_eq!(tracks_35m.len(), 1);
+    assert_eq!(tracks_35m[0]["title"], "高码率24bit母带版");
+    assert_eq!(tracks_35m[0]["topQuality"], "hires");
+    // 仍保留 320kmp3 档位供飞牛音乐轻量在线试听
+    assert_eq!(tracks_35m[0]["qualities"].as_array().unwrap().len(), 3);
+
+    // 飞牛音乐搜索代理接口 `/music/api/v1/search/track` 同步生效
+    let (st_fn, fn_res) = send_http(
+        &proxy_addr,
+        Method::GET,
+        "/music/api/v1/search/track?q=%E9%9F%B3%E8%B4%A8%E8%BF%87%E6%BB%A4%E6%B5%8B%E8%AF%95",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_fn, StatusCode::OK);
+    let fn_list = fn_res["data"]["list"].as_array().unwrap();
+    assert_eq!(fn_list.len(), 1);
+    assert!(fn_list[0]["title"].as_str().unwrap().contains("高码率24bit母带版"));
+
+    // 3. 用户自定义调低阈值到 20 MB：22 MB 普通 FLAC 与 56 MB Hi-Res 均保留，9 MB MP3 仍被筛除
+    cfg.search_min_size_mb = 20.0;
+    let (st_save2, _) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(serde_json::to_value(&cfg).unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(st_save2, StatusCode::OK);
+
+    let (_, srch3) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/test/search",
+        Some(json!({ "keyword": "音质过滤测试", "page": 1, "pageSize": 20 })),
+        None,
+    )
+    .await;
+    assert_eq!(srch3["tracks"].as_array().unwrap().len(), 2);
+
+    // 4. 关闭大小过滤开关后：无需清空阈值配置，3 首全部恢复展示
+    cfg.search_size_filter_enabled = false;
+    let (st_save3, _) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/settings",
+        Some(serde_json::to_value(&cfg).unwrap()),
+        None,
+    )
+    .await;
+    assert_eq!(st_save3, StatusCode::OK);
+
+    let (_, srch4) = send_http(
+        &admin_addr,
+        Method::POST,
+        "/app/hotmusic-fnos/api/test/search",
+        Some(json!({ "keyword": "音质过滤测试", "page": 1, "pageSize": 20 })),
+        None,
+    )
+    .await;
+    assert_eq!(srch4["tracks"].as_array().unwrap().len(), 3);
+
+    let _ = std::fs::remove_dir_all(tmp_root);
+}
