@@ -43,7 +43,7 @@ async fn call_musicu(
             "outCharset": "utf-8",
             "uin": uin,
             "authst": authst,
-            "tmeLoginType": "6"
+            "tmeLoginType": super::login::infer_tme_login_type(authst)
         }),
         None => json!({
             "ct": 24,
@@ -64,21 +64,7 @@ async fn call_musicu(
         }
     });
 
-    let resp = CLIENT
-        .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
-        .header("Referer", "https://y.qq.com/")
-        .header("Origin", "https://y.qq.com")
-        .json(&payload)
-        .send()
-        .await
-        .map_err(|e| format!("QQ 音乐请求失败: {e}"))?
-        .error_for_status()
-        .map_err(|e| format!("QQ 音乐 HTTP 错误: {e}"))?;
-
-    let body: Value = resp
-        .json()
-        .await
-        .map_err(|e| format!("解析 QQ 音乐响应失败: {e}"))?;
+    let body = super::search::post_musicu_signed(&CLIENT, &payload, Some(&key)).await?;
     let node = body.get(&key).ok_or("QQ 音乐响应缺少模块节点")?;
     if node["code"].as_i64().unwrap_or(-1) != 0 {
         return Err(format!("QQ 音乐接口返回错误码: {}", node["code"]));

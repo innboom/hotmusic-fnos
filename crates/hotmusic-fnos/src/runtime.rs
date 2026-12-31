@@ -669,6 +669,15 @@ impl AppRuntime {
         self.sync_settings_with_auth()
     }
 
+    /// 平台登录或退出认证后同步刷新搜索池、试听直链缓存、每日推荐缓存与已启用音源列表，
+    /// 确保新解锁的会员无损音质立即生效，无需等待旧游客缓存过期。
+    pub fn on_auth_changed(&self) -> FnOsSettings {
+        self.playback_url_cache.write().unwrap().clear();
+        self.clear_search_pools();
+        self.playlists.clear_cached_daily();
+        self.sync_settings_with_auth()
+    }
+
     /// 根据当前平台认证状态与自定义音源覆盖同步修正配置：
     /// - 搜索音源默认酷我，其他平台既未认证登录也无启用自定义音源覆盖时自动从已启用列表中移除；
     /// - 每日推荐仅允许已认证登录的网易云 / QQ音乐 / 酷狗，未认证时重置为空。

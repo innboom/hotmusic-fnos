@@ -188,9 +188,33 @@ pub async fn handle_admin_request(
             .ok()
             .and_then(|s| serde_json::from_str::<Value>(&s).ok())
             .unwrap_or_else(|| json!({ "logged_in": false, "uin": "" }));
-        let netease = platforms::netease::login::execute(&runtime.netease_store, "status", "", None)
-            .await
-            .unwrap_or_else(|_| json!({ "logged_in": false, "userid": "" }));
+        let netease = match platforms::netease::login::execute(
+            &runtime.netease_store,
+            "status",
+            "",
+            None,
+        )
+        .await
+        {
+            Ok(v) => v,
+            Err(e) => {
+                let has_saved_cookie = runtime
+                    .netease_store
+                    .cookie()
+                    .map(|c| c.contains("MUSIC_U="))
+                    .unwrap_or(false);
+                if has_saved_cookie
+                    && !platforms::login_status::is_auth_error(
+                        platforms::Platform::Netease,
+                        &e,
+                    )
+                {
+                    json!({ "logged_in": true, "userid": "已保存凭据" })
+                } else {
+                    json!({ "logged_in": false, "userid": "" })
+                }
+            }
+        };
         let kugou = platforms::kugou::login::execute(&runtime.kugou_store, "status", "", None)
             .await
             .unwrap_or_else(|_| json!({ "logged_in": false, "userid": "" }));
@@ -228,7 +252,7 @@ pub async fn handle_admin_request(
             Ok(raw) => {
                 let v: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!({}));
                 if v["status"].as_str() == Some("confirmed") || v["logged_in"].as_bool() == Some(true) {
-                    runtime.playlists.clear_cached_daily();
+                    runtime.on_auth_changed();
                 }
                 json_ok(v)
             }
@@ -239,6 +263,7 @@ pub async fn handle_admin_request(
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct QqManual {
+            #[serde(default)]
             uin: String,
             authst: String,
             refresh_token: Option<String>,
@@ -246,23 +271,50 @@ pub async fn handle_admin_request(
         }
         return Ok(match read_json_body(req).await {
             Ok(v) => match serde_json::from_value::<QqManual>(v) {
-                Ok(m) => match qq_login::login_with_uin_authst(
-                    runtime.qq_store.as_ref(),
-                    m.uin,
-                    m.authst,
-                    m.refresh_token,
-                    m.refresh_key,
-                    None,
-                    None,
-                )
-                .await
-                {
-                    Ok(raw) => {
-                        runtime.playlists.clear_cached_daily();
-                        json_ok(serde_json::from_str(&raw).unwrap_or_else(|_| json!({"ok":true})))
+                Ok(m) => {
+                    let has_refresh = m
+                        .refresh_token
+                        .as_deref()
+                        .is_some_and(|s| !s.trim().is_empty())
+                        || m.refresh_key
+                            .as_deref()
+                            .is_some_and(|s| !s.trim().is_empty());
+                    let verified = match qq_login::parse_manual_credentials(&m.uin, &m.authst) {
+                        Ok((parsed_uin, parsed_authst)) => {
+                            if !has_refresh {
+                                qq_login::verify_manual_credentials(&parsed_uin, &parsed_authst)
+                                    .await
+                                    .map(|()| (parsed_uin, parsed_authst))
+                            } else {
+                                Ok((parsed_uin, parsed_authst))
+                            }
+                        }
+                        Err(e) => Err(e),
+                    };
+                    match verified {
+                        Ok((parsed_uin, parsed_authst)) => match qq_login::login_with_uin_authst(
+                            runtime.qq_store.as_ref(),
+                            parsed_uin,
+                            parsed_authst,
+                            m.refresh_token,
+                            m.refresh_key,
+                            None,
+                            None,
+                        )
+                        .await
+                        {
+                            Ok(raw) => {
+                                runtime.on_auth_changed();
+                                json_ok(
+                                    serde_json::from_str(&raw)
+                                        .unwrap_or_else(|_| json!({"ok":true})),
+                                )
+                            }
+                            Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+                        },
+                        Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
                     }
-                    Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
-                },
+                }
                 Err(e) => json_error(StatusCode::BAD_REQUEST, &e.to_string()),
             },
             Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
@@ -271,8 +323,7 @@ pub async fn handle_admin_request(
     if method == Method::POST && path == "/api/login/qqmusic/logout" {
         return Ok(match qq_login::logout(runtime.qq_store.as_ref()).await {
             Ok(()) => {
-                runtime.playlists.clear_cached_daily();
-                let settings = runtime.sync_settings_with_auth();
+                let settings = runtime.on_auth_changed();
                 json_ok(json!({ "ok": true, "settings": settings }))
             }
             Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
@@ -306,10 +357,7 @@ pub async fn handle_admin_request(
                                 || out["status"].as_str() == Some("confirmed")
                                 || out["logged_in"].as_bool() == Some(true)
                             {
-                                runtime.playlists.clear_cached_daily();
-                            }
-                            if act == "logout" {
-                                runtime.sync_settings_with_auth();
+                                runtime.on_auth_changed();
                             }
                             json_ok(out)
                         }
@@ -335,27 +383,40 @@ pub async fn handle_admin_request(
             Ok(v) => match serde_json::from_value::<KugouIn>(v) {
                 Ok(input) => {
                     let act = input.action.clone();
-                    match platforms::kugou::login::execute(
-                        &runtime.kugou_store,
-                        &input.action,
-                        &input.id,
-                        input.credentials,
-                    )
-                    .await
-                    {
-                        Ok(out) => {
-                            if act == "manual"
-                                || act == "logout"
-                                || out["status"].as_str() == Some("confirmed")
-                                || out["logged_in"].as_bool() == Some(true)
-                            {
-                                runtime.playlists.clear_cached_daily();
-                            }
-                            if act == "logout" {
-                                runtime.sync_settings_with_auth();
-                            }
-                            json_ok(out)
+                    let creds_res = if act == "manual" {
+                        match input.credentials.as_ref() {
+                            Some(raw_creds) => platforms::kugou::login::verify_manual_credentials(
+                                &runtime.kugou_store,
+                                raw_creds,
+                            )
+                            .await
+                            .map(Some),
+                            None => Err("缺少酷狗凭据".to_string()),
                         }
+                    } else {
+                        Ok(input.credentials)
+                    };
+                    match creds_res {
+                        Ok(verified_creds) => match platforms::kugou::login::execute(
+                            &runtime.kugou_store,
+                            &input.action,
+                            &input.id,
+                            verified_creds,
+                        )
+                        .await
+                        {
+                            Ok(out) => {
+                                if act == "manual"
+                                    || act == "logout"
+                                    || out["status"].as_str() == Some("confirmed")
+                                    || out["logged_in"].as_bool() == Some(true)
+                                {
+                                    runtime.on_auth_changed();
+                                }
+                                json_ok(out)
+                            }
+                            Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
+                        },
                         Err(e) => json_error(StatusCode::BAD_REQUEST, &e),
                     }
                 }
@@ -1021,4 +1082,60 @@ fn handle_list_dirs(requested: &str) -> Response<HttpBody> {
         "parent": parent,
         "dirs": dirs_json,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qq_and_kugou_manual_cookie_parsers_and_auth_codes_work() {
+        // 1. QQ 音乐完整 Cookie 提取（自动剥离 o0 前缀）
+        let (uin, key) = qq_login::parse_manual_credentials(
+            "",
+            "pgv_pvid=123; uin=o012345678; qm_keyst=Q_H_L_63kAbcDef; fqm_pvqid=xyz",
+        )
+        .expect("should parse y.qq.com cookie");
+        assert_eq!(uin, "12345678");
+        assert_eq!(key, "Q_H_L_63kAbcDef");
+
+        // 2. QQ 音乐微信登录 W_X_ 凭据与独立输入框
+        let (uin2, key2) =
+            qq_login::parse_manual_credentials("O00998877", "W_X_63kWechatToken").unwrap();
+        assert_eq!(uin2, "998877");
+        assert_eq!(key2, "W_X_63kWechatToken");
+        assert!(qq_login::is_credential_rejection(
+            "接口错误: code=2000（未登录）"
+        ));
+
+        // 3. 酷狗完整 Cookie 提取
+        let kg = platforms::kugou::login::parse_manual_input(
+            &platforms::kugou::login::ManualCredentials {
+                userid: String::new(),
+                token: "kg_mid=987654321; KugouID=66554433; t=tok123456789; kg_dfid=0RA8YqTest"
+                    .into(),
+                mid: String::new(),
+                dfid: String::new(),
+            },
+        )
+        .expect("should parse kugou cookie");
+        assert_eq!(kg.userid, "66554433");
+        assert_eq!(kg.token, "tok123456789");
+        assert_eq!(kg.mid, "987654321");
+        assert_eq!(kg.dfid, "0RA8YqTest");
+
+        // 4. 酷狗 20017 / 20018 明确识别为认证失效
+        assert!(platforms::login_status::is_auth_error(
+            platforms::Platform::Kugou,
+            "酷狗请求失败 (20017): 平台拒绝请求"
+        ));
+        assert!(platforms::login_status::is_auth_error(
+            platforms::Platform::Kugou,
+            "酷狗请求失败 (20018): 平台拒绝请求"
+        ));
+        assert!(!platforms::login_status::is_auth_error(
+            platforms::Platform::Kugou,
+            "酷狗请求失败 (20028): 本次请求需要验证"
+        ));
+    }
 }

@@ -75,22 +75,13 @@ pub async fn fetch_vkey_link(
         }
     });
 
-    // 发送 POST 请求到统一接口
-    let resp = client
-        .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
-        .header("Content-Type", "application/json")
-        .json(&request_body)
-        .send()
-        .await
-        .map_err(|e| format!("网络错误: {}", e))?
-        .error_for_status()
-        .map_err(|e| format!("取链接口 HTTP 错误: {e}"))?;
-
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取响应失败: {}", e))?;
-    let data: Value = serde_json::from_str(&text).map_err(|e| format!("解析响应失败: {}", e))?;
+    // 发送带 zzc 签名与主备网关自动切换的 POST 请求，规避未签名 musicu.fcg 触发 2001 风控
+    let data = super::search::post_musicu_signed(
+        client,
+        &request_body,
+        Some("vkey.GetVkeyServer.CgiGetVkey"),
+    )
+    .await?;
 
     parse_vkey_response(&data, filename)
 }

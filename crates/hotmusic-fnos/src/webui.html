@@ -4364,6 +4364,10 @@ function triggerBrowserFileDownload(url) {
 // =============================================================================
 // 音源认证（扫码与凭据登录 / 退出）
 // =============================================================================
+let qrPollInFlight = false;
+let qrPollFailCount = 0;
+let qrSessionSeq = 0;
+
 function openLoginModal(platform) {
   currentLoginPlatform = platform;
   document.getElementById("loginModalTitle").textContent = (PLAT_NAMES[platform] || platform) + " 认证登录";
@@ -4373,11 +4377,16 @@ function openLoginModal(platform) {
 }
 
 function closeLoginModal() {
+  qrSessionSeq++;
+  qrPollInFlight = false;
   clearInterval(qrPollTimer);
+  currentQrId = "";
   document.getElementById("loginModal").style.display = "none";
 }
 
 function switchLoginMode(mode) {
+  qrSessionSeq++;
+  qrPollInFlight = false;
   clearInterval(qrPollTimer);
   document.getElementById("btnModeQr").classList.toggle("active", mode === "qr");
   document.getElementById("btnModeManual").classList.toggle("active", mode === "manual");
@@ -4390,8 +4399,8 @@ function renderManualForm(platform) {
   const box = document.getElementById("manualFields");
   if (platform === "qqmusic") {
     box.innerHTML = `
-      <div class="field"><label class="field-label">QQ 号 / UIN</label><input type="text" id="m_uin" placeholder="数字 QQ 号" /></div>
-      <div class="field"><label class="field-label">qqmusic_key / Authst</label><input type="text" id="m_authst" placeholder="Q_H_L_..." /></div>
+      <div class="field"><label class="field-label">QQ 号 / UIN（粘贴完整 Cookie 时可留空）</label><input type="text" id="m_uin" placeholder="数字 QQ 号（如 12345678 或 o012345678）" /></div>
+      <div class="field"><label class="field-label">qm_keyst / qqmusic_key 或完整 Cookie</label><textarea id="m_authst" rows="3" placeholder="可直接粘贴 y.qq.com 浏览器 F12 完整 Cookie（自动提取 uin 与 qm_keyst），或单独填入 Q_H_L_... / W_X_..."></textarea></div>
     `;
   } else if (platform === "netease") {
     box.innerHTML = `
@@ -4402,13 +4411,17 @@ function renderManualForm(platform) {
     `;
   } else if (platform === "kugou") {
     box.innerHTML = `
-      <div class="field"><label class="field-label">酷狗 UserID</label><input type="text" id="m_kg_uid" placeholder="数字 userid" /></div>
-      <div class="field"><label class="field-label">酷狗 Token</label><input type="text" id="m_kg_token" placeholder="token 字符串" /></div>
+      <div class="field"><label class="field-label">酷狗 UserID（粘贴完整 Cookie 时可留空）</label><input type="text" id="m_kg_uid" placeholder="数字 userid" /></div>
+      <div class="field"><label class="field-label">酷狗 Token 或完整 Cookie</label><textarea id="m_kg_token" rows="3" placeholder="可直接粘贴 kugou.com 浏览器完整 Cookie（含 userid/KugouID 与 token/t），或单独填入 token 字符串"></textarea></div>
     `;
   }
 }
 
 async function startQrSession() {
+  const seq = ++qrSessionSeq;
+  qrPollInFlight = false;
+  qrPollFailCount = 0;
+  currentQrId = "";
   clearInterval(qrPollTimer);
   const wrap = document.getElementById("qrImgWrap");
   const tip = document.getElementById("qrStatusTip");
@@ -4421,6 +4434,7 @@ async function startQrSession() {
     } else {
       data = await api("/api/login/" + currentLoginPlatform, { method: "POST", body: JSON.stringify({ action: "qr" }) });
     }
+    if (seq !== qrSessionSeq) return;
     currentQrId = data.qrcode_id;
     const imgSrc = data.qr_image || ("data:image/png;base64," + data.qr_base64);
     wrap.innerHTML = "";
@@ -4430,22 +4444,30 @@ async function startQrSession() {
     tip.textContent = "请打开手机 App 扫码并确认登录";
     qrPollTimer = setInterval(pollQrStatus, 2200);
   } catch (e) {
-    wrap.textContent = "获取二维码失败: " + e.message;
+    if (seq !== qrSessionSeq) return;
+    wrap.textContent = "获取二维码失败";
+    tip.textContent = e.message || "请求二维码失败，请稍后重试";
   }
 }
 
 async function pollQrStatus() {
-  if (!currentQrId) return;
+  if (!currentQrId || qrPollInFlight) return;
+  const seq = qrSessionSeq;
+  const qrId = currentQrId;
+  const plat = currentLoginPlatform;
+  qrPollInFlight = true;
   try {
     let data;
-    if (currentLoginPlatform === "qqmusic") {
-      data = await api("/api/login/qqmusic/qr/" + encodeURIComponent(currentQrId));
+    if (plat === "qqmusic") {
+      data = await api("/api/login/qqmusic/qr/" + encodeURIComponent(qrId));
     } else {
-      data = await api("/api/login/" + currentLoginPlatform, {
+      data = await api("/api/login/" + plat, {
         method: "POST",
-        body: JSON.stringify({ action: "check", id: currentQrId })
+        body: JSON.stringify({ action: "check", id: qrId })
       });
     }
+    if (seq !== qrSessionSeq) return;
+    qrPollFailCount = 0;
     const tip = document.getElementById("qrStatusTip");
     if (data.status === "scanned") {
       tip.textContent = "已扫码，请在手机上点击确认";
@@ -4453,14 +4475,27 @@ async function pollQrStatus() {
       clearInterval(qrPollTimer);
       closeLoginModal();
       await refreshAuthAndSettings();
-      showToast((PLAT_NAMES[currentLoginPlatform] || "平台") + " 认证成功");
+      showToast((PLAT_NAMES[plat] || "平台") + " 认证成功");
     } else if (data.status === "expired" || data.status === "canceled") {
       clearInterval(qrPollTimer);
       tip.textContent = "二维码已失效，请点击刷新二维码";
+    } else if (data.status === "error") {
+      clearInterval(qrPollTimer);
+      tip.textContent = data.message || "扫码登录异常，请点击刷新二维码重试";
     }
   } catch (e) {
-    clearInterval(qrPollTimer);
-    document.getElementById("qrStatusTip").textContent = e.message;
+    if (seq !== qrSessionSeq) return;
+    qrPollFailCount++;
+    const msg = e.message || "网络轮询异常";
+    const isFatal = /风控|安全验证|会话不存在|已结束/.test(msg) || qrPollFailCount >= 3;
+    if (isFatal) {
+      clearInterval(qrPollTimer);
+      document.getElementById("qrStatusTip").textContent = msg;
+    }
+  } finally {
+    if (seq === qrSessionSeq) {
+      qrPollInFlight = false;
+    }
   }
 }
 

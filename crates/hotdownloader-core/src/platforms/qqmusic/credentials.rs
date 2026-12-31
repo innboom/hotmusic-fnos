@@ -131,21 +131,8 @@ impl FileQqCredentialSource {
                 "param": param,
             }
         });
-        let response = self
-            .client
-            .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
-            .header("Referer", "https://y.qq.com/")
-            .header("Origin", "https://y.qq.com")
-            .json(&request)
-            .send()
-            .await
-            .map_err(|error| format!("网络错误: {error}"))?;
-        let body = response
-            .text()
-            .await
-            .map_err(|error| format!("读取响应失败: {error}"))?;
-        let data: Value =
-            serde_json::from_str(&body).map_err(|error| format!("解析响应失败: {error}"))?;
+        let data =
+            super::search::post_musicu_signed(&self.client, &request, Some(&request_key)).await?;
         let response_data = data.get(&request_key).ok_or("响应缺少对应模块")?;
         if response_data["code"].as_i64().unwrap_or(-1) != 0 {
             return Err(format!("接口错误: code={}", response_data["code"]));
@@ -154,6 +141,7 @@ impl FileQqCredentialSource {
     }
 
     async fn is_expired(&self, auth: &QqAuth) -> Result<bool, String> {
+        let login_type = super::login::infer_tme_login_type(&auth.authst);
         match self
             .login_api_call(
                 "music.UserInfo.userInfoServer",
@@ -162,7 +150,7 @@ impl FileQqCredentialSource {
                 json!({
                     "uin": auth.uin,
                     "authst": auth.authst,
-                    "tmeLoginType": "6",
+                    "tmeLoginType": login_type,
                 }),
             )
             .await

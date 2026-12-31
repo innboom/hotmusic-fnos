@@ -5,8 +5,9 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use async_tungstenite::tokio::{connect_async, ConnectStream};
 use async_tungstenite::tungstenite::client::IntoClientRequest;
@@ -226,6 +227,12 @@ enum MqttLoginEvent {
 struct LoginSessionState {
     /// 登录状态。
     status: LoginStatus,
+    /// 会话创建时间（用于回收历史会话，避免长期运行堆积内存）。
+    created_at: Instant,
+    /// 二维码有效截止时间（超时后自动退出后台 MQTT 监听循环，防止僵尸连接泄漏）。
+    expires_at: Instant,
+    /// 主动取消标志（用户点击刷新二维码时终止上一个未扫码会话的后台监听）。
+    canceled: Arc<AtomicBool>,
 }
 
 /// 二维码登录的详细状态。
@@ -367,19 +374,7 @@ async fn login_api_call(
     }
 
     let body = build_http_body(module, method, param, comm);
-    let resp = CLIENT
-        .post("https://u.y.qq.com/cgi-bin/musicu.fcg")
-        .header("Referer", "https://y.qq.com/")
-        .header("Origin", "https://y.qq.com")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("网络错误: {}", e))?;
-    let text = resp
-        .text()
-        .await
-        .map_err(|e| format!("读取响应失败: {}", e))?;
-    let data: Value = serde_json::from_str(&text).map_err(|e| format!("解析响应失败: {}", e))?;
+    let data = super::search::post_musicu_signed(&CLIENT, &body, Some(&req_key)).await?;
 
     let req_data = data.get(&req_key).ok_or("响应缺少对应模块")?;
     if req_data["code"].as_i64().unwrap_or(-1) != 0 {
@@ -927,15 +922,30 @@ pub async fn download_auth(store: &dyn LoginCredentialStore) -> ResolvedDownload
     }
 }
 
+/// 根据 `authst` 前缀自动匹配 `tmeLoginType`：
+/// - 微信网页登录 `W_X_...` 使用 `"1"`；
+/// - 其余 QQ 客户端/网页 `Q_H_L_...` 默认优先使用 `"6"`。
+pub(crate) fn infer_tme_login_type(authst: &str) -> &'static str {
+    if authst.trim().starts_with("W_X_") {
+        "1"
+    } else {
+        "6"
+    }
+}
+
 /// 检查当前登录凭证是否已过期。
 ///
 /// 通过调用 `music.UserInfo.userInfoServer.GetLoginUserInfo` 接口验证凭证有效性。
 /// 若凭证不存在或接口返回非零 code（1000/104401/104400），则视为已过期。
 pub fn is_credential_rejection(error: &str) -> bool {
-    matches!(
-        error.strip_prefix("接口错误: code="),
-        Some("1000" | "104401" | "104400")
-    )
+    let Some(rest) = error.strip_prefix("接口错误: code=") else {
+        return false;
+    };
+    let code = rest
+        .split(|c: char| !c.is_ascii_digit() && c != '-')
+        .next()
+        .unwrap_or("");
+    matches!(code, "1000" | "104401" | "104400" | "2000")
 }
 
 pub async fn check_credential_expired(store: &dyn LoginCredentialStore) -> Result<bool, String> {
@@ -946,6 +956,7 @@ pub async fn check_credential_expired(store: &dyn LoginCredentialStore) -> Resul
         return Ok(true);
     }
 
+    let login_type = infer_tme_login_type(&creds.authst);
     let param = json!({});
     match login_api_call(
         "music.UserInfo.userInfoServer",
@@ -954,7 +965,7 @@ pub async fn check_credential_expired(store: &dyn LoginCredentialStore) -> Resul
         json!({
             "uin": creds.uin,
             "authst": creds.authst,
-            "tmeLoginType": "6",
+            "tmeLoginType": login_type,
         }),
     )
     .await
@@ -1123,6 +1134,7 @@ fn credentials_from_settings(settings: &Value) -> Option<LoginCredentials> {
 /// JSON 字符串，包含 `qrcode_id` 和 `qr_base64` 字段。
 pub async fn create_qr_login(store: Arc<dyn LoginCredentialStore>) -> Result<String, String> {
     // 安装 rustls 默认 CryptoProvider，避免 TLS 后端不确定导致的 panic。
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     let param = json!({
@@ -1141,22 +1153,57 @@ pub async fn create_qr_login(store: Arc<dyn LoginCredentialStore>) -> Result<Str
     } else {
         qr_raw.to_string()
     };
+    let ttl_secs = data["expiresIn"]
+        .as_u64()
+        .filter(|&v| v > 0)
+        .unwrap_or(240)
+        .clamp(120, 300);
 
     log::info!("[登录] 二维码生成成功，qrcode_id = {}", qrcode_id);
 
+    // 重要：必须在返回响应前同步注册会话，避免前端立即轮询时出现“二维码会话不存在”竞态；
+    // 同时清理超时历史会话并终止旧的未扫码后台 WebSocket 任务，杜绝 NAS 长期运行连接泄漏。
+    let now = Instant::now();
+    let expires_at = now + Duration::from_secs(ttl_secs);
+    let canceled = Arc::new(AtomicBool::new(false));
+    let session_state = Arc::new(Mutex::new(LoginSessionState {
+        status: LoginStatus::WaitingScan,
+        created_at: now,
+        expires_at,
+        canceled: canceled.clone(),
+    }));
+    {
+        let mut map = LOGIN_SESSIONS.lock().await;
+        let mut stale_ids = Vec::new();
+        for (id, existing) in map.iter() {
+            let mut guard = existing.lock().await;
+            if guard.created_at.elapsed() > Duration::from_secs(600) {
+                guard.canceled.store(true, Ordering::Relaxed);
+                stale_ids.push(id.clone());
+            } else if matches!(guard.status, LoginStatus::WaitingScan) {
+                // 用户重新请求了新二维码，通知旧待扫码会话立即退出后台 MQTT 连接。
+                guard.canceled.store(true, Ordering::Relaxed);
+                guard.status = LoginStatus::Expired;
+            }
+        }
+        for id in stale_ids {
+            map.remove(&id);
+        }
+        map.insert(qrcode_id.clone(), session_state.clone());
+    }
+
     // 启动后台监听任务。
-    let sessions = LOGIN_SESSIONS.clone();
     let qrcode_id_clone = qrcode_id.clone();
     tokio::spawn(async move {
-        let session_state = Arc::new(Mutex::new(LoginSessionState {
-            status: LoginStatus::WaitingScan,
-        }));
-        sessions
-            .lock()
-            .await
-            .insert(qrcode_id_clone.clone(), session_state.clone());
-
         loop {
+            if canceled.load(Ordering::Relaxed) || Instant::now() >= expires_at {
+                let mut st = session_state.lock().await;
+                if matches!(st.status, LoginStatus::WaitingScan | LoginStatus::WaitingConfirm) {
+                    st.status = LoginStatus::Expired;
+                }
+                break;
+            }
+
             // 建立 WebSocket 连接并订阅事件。
             log::info!("[登录] 开始建立 WebSocket 连接");
             let mut mqtt = match MqttWebSocket::connect(MQTT_PATH).await {
@@ -1185,6 +1232,13 @@ pub async fn create_qr_login(store: Arc<dyn LoginCredentialStore>) -> Result<Str
 
             // 循环监听事件。
             loop {
+                if canceled.load(Ordering::Relaxed) || Instant::now() >= expires_at {
+                    let mut st = session_state.lock().await;
+                    if matches!(st.status, LoginStatus::WaitingScan | LoginStatus::WaitingConfirm) {
+                        st.status = LoginStatus::Expired;
+                    }
+                    break;
+                }
                 match mqtt.next_event(MQTT_EVENT_WAIT_TIMEOUT).await {
                     Ok(Some(event)) => {
                         // 事件可能携带登录令牌，不在日志中打印整个载荷。
@@ -1290,7 +1344,14 @@ pub async fn create_qr_login(store: Arc<dyn LoginCredentialStore>) -> Result<Str
                 }
             }
 
-            // 检查会话状态，若已结束则退出循环。
+            // 检查会话状态，若已结束或已取消/超时则退出循环。
+            if canceled.load(Ordering::Relaxed) || Instant::now() >= expires_at {
+                let mut st = session_state.lock().await;
+                if matches!(st.status, LoginStatus::WaitingScan | LoginStatus::WaitingConfirm) {
+                    st.status = LoginStatus::Expired;
+                }
+                break;
+            }
             let status = session_state.lock().await.status.clone();
             if matches!(
                 status,
@@ -1324,7 +1385,13 @@ pub async fn create_qr_login(store: Arc<dyn LoginCredentialStore>) -> Result<Str
 pub async fn check_qr_login(qrcode_id: String) -> Result<String, String> {
     let sessions = LOGIN_SESSIONS.lock().await;
     let state = sessions.get(&qrcode_id).ok_or("二维码会话不存在或已结束")?;
-    let state = state.lock().await;
+    let mut state = state.lock().await;
+    if Instant::now() >= state.expires_at
+        && matches!(state.status, LoginStatus::WaitingScan | LoginStatus::WaitingConfirm)
+    {
+        state.canceled.store(true, Ordering::Relaxed);
+        state.status = LoginStatus::Expired;
+    }
     let result = match &state.status {
         LoginStatus::WaitingScan => json!({"status": "waiting"}),
         LoginStatus::WaitingConfirm => json!({"status": "scanned"}),
@@ -1363,6 +1430,120 @@ pub async fn check_qr_login(qrcode_id: String) -> Result<String, String> {
 ///
 /// # 返回
 /// JSON 字符串，包含保存的完整凭据信息。
+/// 解析手动填入的 QQ 音乐凭据，支持两种输入方式：
+/// 1. 分别填写数字 QQ 号（或带 `o` 前缀的网页 `uin`，如 `o012345678`）与 `qm_keyst` / `qqmusic_key`；
+/// 2. 直接在任一输入框粘贴 `y.qq.com` 完整浏览器 Cookie（自动提取 `qqmusic_uin`/`uin`/`p_uin`/`wxuin` 与 `qqmusic_key`/`qm_keyst`/`musickey`）。
+pub fn parse_manual_credentials(
+    uin_input: &str,
+    authst_input: &str,
+) -> Result<(String, String), String> {
+    let mut cookie_pairs: HashMap<String, String> = HashMap::new();
+    for raw in [uin_input, authst_input] {
+        if raw.contains(';') || raw.contains('=') {
+            let trimmed = raw
+                .trim()
+                .strip_prefix("Cookie:")
+                .or_else(|| raw.trim().strip_prefix("cookie:"))
+                .unwrap_or(raw.trim());
+            for part in trimmed.split(';') {
+                if let Some((k, v)) = part.trim().split_once('=') {
+                    let k = k.trim();
+                    let v = v.trim().trim_matches('"');
+                    if !k.is_empty() && !v.is_empty() {
+                        cookie_pairs.insert(k.to_string(), v.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let raw_uin = if !uin_input.trim().is_empty()
+        && !uin_input.contains(';')
+        && !uin_input.contains('=')
+    {
+        uin_input.trim().to_string()
+    } else {
+        ["qqmusic_uin", "uin", "p_uin", "wxuin", "luin", "o_cookie"]
+            .iter()
+            .find_map(|k| cookie_pairs.get(*k).cloned())
+            .unwrap_or_else(|| uin_input.trim().to_string())
+    };
+
+    let cleaned_uin = raw_uin
+        .trim()
+        .trim_start_matches(['o', 'O'])
+        .trim_start_matches('0');
+    if cleaned_uin.is_empty() || cleaned_uin.parse::<u64>().ok().filter(|&v| v > 0).is_none() {
+        return Err("请填写有效的数字 QQ 号（uin 必须为数字，或粘贴包含 uin 的完整 Cookie）".into());
+    }
+
+    let raw_authst = if !authst_input.trim().is_empty()
+        && !authst_input.contains(';')
+        && !authst_input.contains('=')
+    {
+        authst_input.trim().to_string()
+    } else {
+        ["qqmusic_key", "qm_keyst", "musickey", "authst"]
+            .iter()
+            .find_map(|k| cookie_pairs.get(*k).cloned())
+            .unwrap_or_else(|| authst_input.trim().to_string())
+    };
+
+    let cleaned_authst = raw_authst.trim().trim_matches('"');
+    if cleaned_authst.is_empty()
+        || cleaned_authst.len() > 4096
+        || cleaned_authst.chars().any(char::is_control)
+        || cleaned_authst.contains(';')
+    {
+        return Err(
+            "请填写有效的 qm_keyst / qqmusic_key（或粘贴包含 qm_keyst 的 y.qq.com 完整 Cookie）"
+                .into(),
+        );
+    }
+
+    Ok((cleaned_uin.to_string(), cleaned_authst.to_string()))
+}
+
+/// 在线校验手动填入的 QQ 音乐 `uin` 与 `authst` 是否真实有效。
+pub async fn verify_manual_credentials(uin: &str, authst: &str) -> Result<(), String> {
+    let candidates: &[&str] = if authst.starts_with("W_X_") {
+        &["1", "6", "2"]
+    } else {
+        &["6", "2", "1"]
+    };
+
+    let mut last_err = String::new();
+    let mut rejected = false;
+    for &login_type in candidates {
+        match login_api_call(
+            "music.UserInfo.userInfoServer",
+            "GetLoginUserInfo",
+            json!({}),
+            json!({
+                "uin": uin,
+                "authst": authst,
+                "tmeLoginType": login_type,
+            }),
+        )
+        .await
+        {
+            Ok(_) => return Ok(()),
+            Err(e) => {
+                if is_credential_rejection(&e) {
+                    rejected = true;
+                }
+                last_err = e;
+            }
+        }
+    }
+
+    if rejected {
+        Err("QQ 音乐凭据无效或已过期，请确认复制了 y.qq.com 最新登录态中的 uin 与 qm_keyst / qqmusic_key".into())
+    } else {
+        Err(format!("校验 QQ 音乐凭据失败: {last_err}"))
+    }
+}
+
 pub async fn login_with_uin_authst(
     store: &dyn LoginCredentialStore,
     uin: String,
@@ -1372,6 +1553,7 @@ pub async fn login_with_uin_authst(
     access_token: Option<String>,
     openid: Option<String>,
 ) -> Result<String, String> {
+    let (uin, authst) = parse_manual_credentials(&uin, &authst)?;
     let refresh_token = refresh_token.unwrap_or_default();
     let refresh_key = refresh_key.unwrap_or_default();
     let access_token = access_token.unwrap_or_default();

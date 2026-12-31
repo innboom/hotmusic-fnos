@@ -1,16 +1,74 @@
+use base64::{engine::general_purpose::STANDARD as B64, Engine};
 use md5::{Digest, Md5};
 use once_cell::sync::Lazy;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-static MID: Lazy<String> = Lazy::new(|| super::super::get_guid().to_lowercase());
+static MID: Lazy<String> = Lazy::new(|| calculate_mid(&md5(&super::super::get_guid())));
 const SALT: &str = "OIlwieks28dk2k092lksi2UIkp";
 
 pub(super) fn md5(value: &str) -> String {
     format!("{:x}", Md5::digest(value.as_bytes()))
+}
+
+/// 与官方客户端一致的 128-bit 十进制设备 `mid` 计算（`BigInt("0x" + md5(guid))`）。
+pub(super) fn calculate_mid(seed: &str) -> String {
+    let digest: [u8; 16] = Md5::digest(seed.as_bytes()).into();
+    u128::from_be_bytes(digest).to_string()
+}
+
+/// 向酷狗设备风控中心注册真实设备指纹 `dfid`，避免使用默认 `"-"` 触发 `errcode=20028`（“本次请求需要验证”）风控。
+pub(super) async fn register_dfid(mid: &str, uuid_hex: &str) -> Option<String> {
+    let clienttime = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()?
+        .as_secs()
+        .to_string();
+    let mut params: BTreeMap<&str, &str> = BTreeMap::new();
+    params.insert("appid", "1014");
+    params.insert("platid", "4");
+    params.insert("clientver", "20000");
+    params.insert("clienttime", &clienttime);
+    params.insert("mid", mid);
+    params.insert("uuid", uuid_hex);
+    params.insert("userid", "0");
+    params.insert("p.token", "");
+
+    let mut values: Vec<&str> = params.values().copied().collect();
+    values.sort_unstable();
+    let sig = md5(&format!("1014{}1014", values.join("")));
+    params.insert("signature", &sig);
+
+    let payload = B64.encode(
+        json!({
+            "mid": mid,
+            "uuid": uuid_hex,
+            "appid": "1014",
+            "userid": "0"
+        })
+        .to_string()
+        .as_bytes(),
+    );
+
+    let resp = super::super::CLIENT
+        .post("https://userservice.kugou.com/risk/v1/r_register_dev")
+        .query(&params)
+        .timeout(Duration::from_secs(6))
+        .body(payload)
+        .send()
+        .await
+        .ok()?;
+    let data: Value = resp.json().await.ok()?;
+    if number(&data["status"]) == 1 {
+        let dfid = data["data"]["dfid"].as_str().unwrap_or("").trim();
+        if !dfid.is_empty() && dfid != "-" {
+            return Some(dfid.to_string());
+        }
+    }
+    None
 }
 
 fn signature(params: &BTreeMap<String, String>, body: &str) -> String {

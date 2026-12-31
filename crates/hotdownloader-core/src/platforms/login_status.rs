@@ -52,24 +52,27 @@ pub fn is_auth_error(platform: Platform, error: &str) -> bool {
         }
         Platform::Kugou => {
             let text = error.to_lowercase();
-            error.starts_with("酷狗请求失败")
-                && (text.contains("未登录")
-                    || text.contains("登录失效")
-                    || text.contains("请登录")
-                    || (text.contains("token")
-                        && [
-                            "失效",
-                            "错误",
-                            "过期",
-                            "无效",
-                            "验证失败",
-                            "校验失败",
-                            "不正确",
-                            "invalid",
-                            "expired",
-                        ]
-                        .iter()
-                        .any(|word| text.contains(word))))
+            error.starts_with("酷狗请求失败 (20017)")
+                || error.starts_with("酷狗请求失败 (20018)")
+                || (error.starts_with("酷狗请求失败")
+                    && (text.contains("未登录")
+                        || text.contains("登录失效")
+                        || text.contains("请登录")
+                        || text.contains("params invalid")
+                        || (text.contains("token")
+                            && [
+                                "失效",
+                                "错误",
+                                "过期",
+                                "无效",
+                                "验证失败",
+                                "校验失败",
+                                "不正确",
+                                "invalid",
+                                "expired",
+                            ]
+                            .iter()
+                            .any(|word| text.contains(word)))))
         }
         Platform::Kuwo | Platform::Migu => false,
     }

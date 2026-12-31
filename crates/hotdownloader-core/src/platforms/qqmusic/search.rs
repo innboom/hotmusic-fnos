@@ -133,6 +133,87 @@ pub(crate) fn zzc_sign(text: &str) -> String {
     format!("zzc{part1}{b64_part}{part2}").to_ascii_lowercase()
 }
 
+/// 供登录、凭据续期、无损取链与每日推荐复用的带 `zzc` 签名高可用请求封装：
+/// 优先走 `u.y.qq.com/cgi-bin/musics.fcg?sign=zzc...` 与备用网关 `u6.y.qq.com`，
+/// 遇到网络抖动或 `2001` / `429` 未签名网关风控时自动切换节点，最后兜底 `musicu.fcg`。
+pub(crate) async fn post_musicu_signed(
+    client: &reqwest::Client,
+    body: &Value,
+    sub_key: Option<&str>,
+) -> Result<Value, String> {
+    let body_str =
+        serde_json::to_string(body).map_err(|e| format!("序列化 QQ 音乐请求失败: {e}"))?;
+    let sign = zzc_sign(&body_str);
+    let endpoints = [
+        format!("https://u.y.qq.com/cgi-bin/musics.fcg?sign={sign}"),
+        format!("https://u6.y.qq.com/cgi-bin/musics.fcg?sign={sign}"),
+        "https://u.y.qq.com/cgi-bin/musicu.fcg".to_string(),
+    ];
+
+    let mut last_err = String::new();
+    let mut rate_limited_code: Option<i64> = None;
+
+    for url in endpoints {
+        let resp = match client
+            .post(&url)
+            .header("Referer", "https://y.qq.com/")
+            .header("Origin", "https://y.qq.com")
+            .header("Content-Type", "application/json")
+            .body(body_str.clone())
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("网络错误: {e}");
+                continue;
+            }
+        };
+
+        if !resp.status().is_success() {
+            last_err = format!("HTTP 状态异常: {}", resp.status());
+            continue;
+        }
+
+        let text = match resp.text().await {
+            Ok(t) => t,
+            Err(e) => {
+                last_err = format!("读取响应失败: {e}");
+                continue;
+            }
+        };
+
+        let data: Value = match serde_json::from_str(&text) {
+            Ok(v) => v,
+            Err(e) => {
+                last_err = format!("解析响应失败: {e}");
+                continue;
+            }
+        };
+
+        let top_code = data["code"].as_i64();
+        let sub_code = sub_key.and_then(|k| data.get(k)).and_then(|n| n["code"].as_i64());
+        if matches!(top_code, Some(2001 | 429)) || matches!(sub_code, Some(2001 | 429)) {
+            let c = sub_code.or(top_code).unwrap_or(2001);
+            rate_limited_code = Some(c);
+            last_err = format!("接口错误: code={c}");
+            continue;
+        }
+
+        return Ok(data);
+    }
+
+    if let Some(code) = rate_limited_code {
+        Err(format!(
+            "接口错误: code={code}（QQ 音乐接口触发风控限制，请稍后重试或切到「手动填入凭据」登录）"
+        ))
+    } else if last_err.is_empty() {
+        Err("网络错误: QQ 音乐网关不可达".into())
+    } else {
+        Err(last_err)
+    }
+}
+
 /// 生成单次搜索请求使用的 `searchid`。
 ///
 /// 格式为 `guid + 5 位随机数字后缀`，用于模拟客户端每次搜索生成的唯一标识，
