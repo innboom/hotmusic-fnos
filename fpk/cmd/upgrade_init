@@ -6,8 +6,8 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_UPG="/tmp/hotmusic-fnos-upgrade-bak"
 rm -rf "${BACKUP_UPG}" 2>/dev/null || true
 mkdir -p "${BACKUP_UPG}" 2>/dev/null || true
-for f in fnos-settings.json qq-credentials.json netease-credentials.json kugou-credentials.json tasks.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
-    if [ -f "${DATA_DIR}/${f}" ]; then
+for f in fnos-settings.json custom-sources.json custom-sources qq-credentials.json netease-credentials.json kugou-credentials.json tasks.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
+    if [ -e "${DATA_DIR}/${f}" ]; then
         cp -a "${DATA_DIR}/${f}" "${BACKUP_UPG}/" 2>/dev/null || true
     fi
 done

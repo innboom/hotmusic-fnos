@@ -4,7 +4,7 @@
         "items": [
             {
                 "type": "tips",
-                "helpText": "默认启用酷我免登录无损音源；安装完成后打开飞牛桌面「HotMusic 无损设置」，可自由配置下载目录、自定义音质降级顺序、排除指定音频后缀，以及扫码登录网易云、QQ 音乐、酷狗音乐。"
+                "helpText": "默认启用酷我免登录无损音源；安装完成后打开飞牛桌面「HotMusic 无损设置」，可导入洛雪 .js / HTTP 自定义音源、配置下载目录与音质降级顺序，以及扫码登录各大音乐平台。"
             },
             {
                 "type": "text",
@@ -16,7 +16,7 @@
                 "type": "switch",
                 "field": "wizard_start_now",
                 "label": "安装完成后立即启动并接管飞牛音乐",
-                "initValue": true
+                "initValue": "true"
             }
         ]
     }

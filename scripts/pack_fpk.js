@@ -134,6 +134,64 @@ function verifyElfArchitecture(binBuf, expectedPlatform, binSourcePath) {
   }
 }
 
+// Validate manifest, UI config, privilege/resource JSON, and wizard/* schema against fnOS trimpkg rules
+function validateFpkMetadata(baseDir) {
+  const mfText = fs.readFileSync(path.join(baseDir, 'manifest'), 'utf8');
+  const getField = key => {
+    const m = mfText.match(new RegExp(`^${key}\\s*=\\s*(.+)$`, 'm'));
+    return m ? m[1].trim() : '';
+  };
+  const appname = getField('appname');
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{1,30}[A-Za-z0-9]$/.test(appname)) {
+    throw new Error(`Invalid manifest appname "${appname}"`);
+  }
+  const ver = getField('version');
+  if (!/^\d+\.\d+\.\d+(?:-\d+)?$/.test(ver)) {
+    throw new Error(`Invalid manifest version "${ver}" (expected x.y.z[-r])`);
+  }
+  for (const jsonRel of ['config/privilege', 'config/resource', 'app/ui/config']) {
+    const full = path.join(baseDir, jsonRel);
+    JSON.parse(fs.readFileSync(full, 'utf8'));
+  }
+  const uiCfg = JSON.parse(fs.readFileSync(path.join(baseDir, 'app', 'ui', 'config'), 'utf8'));
+  const launchName = getField('desktop_applaunchname');
+  if (launchName && (!uiCfg['.url'] || !uiCfg['.url'][launchName])) {
+    throw new Error(`manifest desktop_applaunchname "${launchName}" missing from app/ui/config .url`);
+  }
+
+  const wizardDir = path.join(baseDir, 'wizard');
+  if (fs.existsSync(wizardDir)) {
+    const validTypes = new Set(['tips', 'text', 'password', 'radio', 'checkbox', 'select', 'switch', 'file']);
+    for (const fname of fs.readdirSync(wizardDir)) {
+      const wpath = path.join(wizardDir, fname);
+      if (!fs.statSync(wpath).isFile()) continue;
+      const steps = JSON.parse(fs.readFileSync(wpath, 'utf8'));
+      if (!Array.isArray(steps)) {
+        throw new Error(`wizard/${fname} must be a JSON array of steps`);
+      }
+      for (const [si, step] of steps.entries()) {
+        if (!step || typeof step.stepTitle !== 'string' || !Array.isArray(step.items)) {
+          throw new Error(`wizard/${fname} step[${si}] must define string stepTitle and items array`);
+        }
+        for (const [ii, item] of step.items.entries()) {
+          if (!item || !validTypes.has(item.type)) {
+            throw new Error(`wizard/${fname} step[${si}].items[${ii}] has invalid type "${item && item.type}"`);
+          }
+          // Feiniu trimpkg defines WizardOption.InitValue as Go `string` (`json:"initValue,omitempty"`).
+          // Non-string values (e.g. boolean `true` on switch) fail trim_app_center pre-install checks!
+          if (item.initValue !== undefined && typeof item.initValue !== 'string') {
+            throw new Error(
+              `wizard/${fname} step[${si}].items[${ii}] ("${item.field || item.type}") initValue must be a JSON string (got ${typeof item.initValue}: ${JSON.stringify(item.initValue)})`
+            );
+          }
+        }
+      }
+    }
+  }
+}
+
+validateFpkMetadata(fpkDir);
+
 const resolvedBinPath = customBinPath
   ? path.resolve(process.cwd(), customBinPath)
   : path.join(fpkDir, 'app', 'bin', 'hotmusic-fnos');

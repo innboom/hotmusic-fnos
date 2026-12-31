@@ -16,8 +16,9 @@ systemctl daemon-reload 2>/dev/null || true
 # 备份用户设置与平台登录凭据至 /var/lib/hotmusic-fnos-keep（重装时自动继承，不删用户已下载歌曲）
 BACKUP_KEEP="/var/lib/hotmusic-fnos-keep"
 mkdir -p "${BACKUP_KEEP}" 2>/dev/null || true
-for f in fnos-settings.json qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
-    if [ -f "${DATA_DIR}/${f}" ]; then
+for f in fnos-settings.json custom-sources.json custom-sources qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
+    if [ -e "${DATA_DIR}/${f}" ]; then
+        rm -rf "${BACKUP_KEEP}/${f}" 2>/dev/null || true
         cp -a "${DATA_DIR}/${f}" "${BACKUP_KEEP}/" 2>/dev/null || true
     fi
 done

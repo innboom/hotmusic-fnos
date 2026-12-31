@@ -62,8 +62,18 @@ jobs:
       - name: Package ${{ matrix.platform }} .fpk installer
         run: |
           VERSION="$(grep -E '^version\s*=' fpk/manifest | head -n1 | awk -F= '{print $2}' | tr -d ' \r\n')"
-          mkdir -p dist
+          mkdir -p dist fpk/app/bin
+          cp -f "target/${{ matrix.rust_target }}/release/hotmusic-fnos" fpk/app/bin/hotmusic-fnos
+          cp -f LICENSE fpk/app/LICENSE
+          [ -f NOTICE ] && cp -f NOTICE fpk/app/NOTICE
           node scripts/prepare_fpk_assets.js
+          if [ "${{ matrix.platform }}" = "x86" ]; then
+            curl -fsSL "https://static2.fnnas.com/fnpack/fnpack-1.3.4-linux-amd64" -o /tmp/fnpack
+            chmod +x /tmp/fnpack
+            rm -rf /tmp/fpk_verify && cp -a fpk /tmp/fpk_verify
+            (cd /tmp && /tmp/fnpack build --nosign -d /tmp/fpk_verify)
+            rm -rf /tmp/fpk_verify /tmp/hotmusic-fnos.fpk
+          fi
           node scripts/pack_fpk.js \
             --platform "${{ matrix.platform }}" \
             --bin "target/${{ matrix.rust_target }}/release/hotmusic-fnos" \

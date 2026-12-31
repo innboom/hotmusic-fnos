@@ -6,8 +6,8 @@ SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # 若存在上次卸载或升级保留的配置备份，优先恢复（跳过 fnos-paths.env）
 BACKUP_KEEP="/var/lib/hotmusic-fnos-keep"
 if [ -d "${BACKUP_KEEP}" ] && [ ! -f "${DATA_DIR}/fnos-settings.json" ]; then
-    for _bf in fnos-settings.json qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
-        if [ -f "${BACKUP_KEEP}/${_bf}" ]; then
+    for _bf in fnos-settings.json custom-sources.json custom-sources qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
+        if [ -e "${BACKUP_KEEP}/${_bf}" ]; then
             cp -a "${BACKUP_KEEP}/${_bf}" "${DATA_DIR}/" 2>/dev/null || true
         fi
     done

@@ -230,8 +230,8 @@ SELF_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 # 若存在上次卸载或升级保留的配置备份，优先恢复（跳过 fnos-paths.env）
 BACKUP_KEEP="/var/lib/hotmusic-fnos-keep"
 if [ -d "\${BACKUP_KEEP}" ] && [ ! -f "\${DATA_DIR}/fnos-settings.json" ]; then
-    for _bf in fnos-settings.json qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
-        if [ -f "\${BACKUP_KEEP}/\${_bf}" ]; then
+    for _bf in fnos-settings.json custom-sources.json custom-sources qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
+        if [ -e "\${BACKUP_KEEP}/\${_bf}" ]; then
             cp -a "\${BACKUP_KEEP}/\${_bf}" "\${DATA_DIR}/" 2>/dev/null || true
         fi
     done
@@ -295,8 +295,9 @@ systemctl daemon-reload 2>/dev/null || true
 # 备份用户设置与平台登录凭据至 /var/lib/hotmusic-fnos-keep（重装时自动继承，不删用户已下载歌曲）
 BACKUP_KEEP="/var/lib/hotmusic-fnos-keep"
 mkdir -p "\${BACKUP_KEEP}" 2>/dev/null || true
-for f in fnos-settings.json qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
-    if [ -f "\${DATA_DIR}/\${f}" ]; then
+for f in fnos-settings.json custom-sources.json custom-sources qq-credentials.json netease-credentials.json kugou-credentials.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
+    if [ -e "\${DATA_DIR}/\${f}" ]; then
+        rm -rf "\${BACKUP_KEEP}/\${f}" 2>/dev/null || true
         cp -a "\${DATA_DIR}/\${f}" "\${BACKUP_KEEP}/" 2>/dev/null || true
     fi
 done
@@ -316,8 +317,8 @@ SELF_DIR="\$(cd "\$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
 BACKUP_UPG="/tmp/hotmusic-fnos-upgrade-bak"
 rm -rf "\${BACKUP_UPG}" 2>/dev/null || true
 mkdir -p "\${BACKUP_UPG}" 2>/dev/null || true
-for f in fnos-settings.json qq-credentials.json netease-credentials.json kugou-credentials.json tasks.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
-    if [ -f "\${DATA_DIR}/\${f}" ]; then
+for f in fnos-settings.json custom-sources.json custom-sources qq-credentials.json netease-credentials.json kugou-credentials.json tasks.json track-registry.json playlist-extras.json daily-recommend-cache.json; do
+    if [ -e "\${DATA_DIR}/\${f}" ]; then
         cp -a "\${DATA_DIR}/\${f}" "\${BACKUP_UPG}/" 2>/dev/null || true
     fi
 done
