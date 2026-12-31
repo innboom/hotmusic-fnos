@@ -1847,6 +1847,17 @@
   <!-- 右侧主要功能区 -->
   <main class="main-area">
 
+    <!-- 飞牛统一网关会话过期提示横幅（当网关拦截返回 invalid token 时显示） -->
+    <div class="update-banner hidden" id="gatewaySessionBanner" style="background:var(--amber-soft);border-color:#fde68a;">
+      <div class="update-banner-left" style="color:#92400e;">
+        <span class="update-dot" style="background:var(--amber);box-shadow:0 0 0 3px rgba(217,119,6,0.18);"></span>
+        <span id="gatewaySessionBannerText">飞牛桌面网关会话已过期（invalid token），请刷新整个飞牛网页以重新获取网关登录态</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button class="btn btn-sm btn-primary" type="button" onclick="reloadFeiniuDesktopOrSelf()">刷新飞牛网页</button>
+      </div>
+    </div>
+
     <!-- GitHub 新版本提醒横幅（检测到新版且未被忽略时显示） -->
     <div class="update-banner hidden" id="topUpdateBanner">
       <div class="update-banner-left">
@@ -2701,13 +2712,51 @@ function resolveAppUrl(path) {
   return base + rel;
 }
 
+function setGatewaySessionExpired(expired) {
+  const el = document.getElementById("gatewaySessionBanner");
+  if (el) el.classList.toggle("hidden", !expired);
+}
+
+function reloadFeiniuDesktopOrSelf() {
+  try {
+    if (window.top && window.top !== window && window.top.location) {
+      window.top.location.reload();
+      return;
+    }
+  } catch (e) {}
+  window.location.reload();
+}
+
 async function api(path, opts = {}) {
   const clean = resolveAppUrl(path);
   const res = await fetch(clean, {
+    credentials: "same-origin",
+    cache: "no-store",
     headers: { "Content-Type": "application/json" },
     ...opts
   });
-  const data = await res.json().catch(() => ({}));
+  const rawText = await res.text();
+  const trimmed = rawText.trim();
+
+  // 飞牛 fnOS 统一网关在 NAS 登录 Cookie 过期或失步时会直接代答 HTTP 200 + 纯文本 "invalid token"
+  if (res.status === 401 || /^invalid\s+token$/i.test(trimmed) || trimmed === "AUTH_REQUIRED") {
+    setGatewaySessionExpired(true);
+    throw new Error("飞牛桌面网关会话已过期（invalid token），请按 F5 刷新整个飞牛网页后重试");
+  }
+
+  let data = {};
+  if (trimmed) {
+    try {
+      data = JSON.parse(trimmed);
+    } catch (e) {
+      if (!res.ok) {
+        throw new Error(trimmed.slice(0, 120) || ("HTTP " + res.status));
+      }
+      throw new Error("网关返回了非预期响应，请按 F5 刷新飞牛网页后重试");
+    }
+  }
+
+  setGatewaySessionExpired(false);
   if (!res.ok || data.code === -1) {
     throw new Error(data.error || data.msg || ("HTTP " + res.status));
   }
