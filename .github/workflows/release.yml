@@ -124,17 +124,25 @@ jobs:
 
           PREV_TAG="$(git tag --sort=-v:refname | grep -E '^v[0-9]+' | grep -Fxv "$TAG" | head -n1 || true)"
           if [ -n "$PREV_TAG" ]; then
-            CHANGELOG="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'- %s' || true)"
+            RAW_LOG="$(git log "${PREV_TAG}..HEAD" --no-merges --pretty=format:'%s' || true)"
           else
-            CHANGELOG="$(git log -n 10 --no-merges --pretty=format:'- %s' || true)"
+            RAW_LOG="$(git log -n 8 --no-merges --pretty=format:'%s' || true)"
           fi
+
+          CHANGELOG="$(printf '%s\n' "$RAW_LOG" | sed -E \
+            -e '/^[[:space:]]*$/d' \
+            -e 's/^feat(\([^)]+\))?:[[:space:]]*/- ✨ 新增：/' \
+            -e 's/^fix(\([^)]+\))?:[[:space:]]*/- 🛠️ 修复：/' \
+            -e 's/^(perf|refactor|style)(\([^)]+\))?:[[:space:]]*/- ⚡ 优化：/' \
+            -e 's/^docs(\([^)]+\))?:[[:space:]]*/- 📝 文档：/' \
+            -e 's/^(ci|build|chore)(\([^)]+\))?:[[:space:]]*/- 📦 构建：/' \
+            -e '/^- /!s/^/- /')"
+
           if [ -z "$CHANGELOG" ]; then
-            CHANGELOG="- 常规更新与体验优化 (${TAG})"
+            CHANGELOG="- ⚡ 常规体验优化与稳定性更新 (${TAG})"
           fi
 
           {
-            echo "## HotMusic 飞牛音乐无损扩展 ${TAG}（x86_64 & ARM64 双架构）"
-            echo ""
             if [ -n "$PREV_TAG" ]; then
               echo "### 本次更新内容（${PREV_TAG} → ${TAG}）"
             else
@@ -143,18 +151,12 @@ jobs:
             echo "$CHANGELOG"
             echo ""
             echo "### 安装包架构选择"
-            echo "- **\`hotmusic-fnos-${VERSION}-x86.fpk\`**：适用于 **Intel / AMD x86_64** 架构飞牛 NAS（\`platform = x86\`）"
-            echo "- **\`hotmusic-fnos-${VERSION}-arm.fpk\`**：适用于 **ARM64 / aarch64** 架构飞牛 NAS（\`platform = arm\`）"
+            echo "- \`hotmusic-fnos-${VERSION}-x86.fpk\`：适用于 **Intel / AMD x86_64** 飞牛 NAS（\`platform = x86\`）"
+            echo "- \`hotmusic-fnos-${VERSION}-arm.fpk\`：适用于 **ARM64 / aarch64** 飞牛 NAS（\`platform = arm\`）"
             echo ""
-            echo "### 核心特性一览"
-            echo "- **洛雪（LX Music）自定义 \`.js\` 音源 & 第三方 HTTP 接口支持**：内嵌纯 Rust \`boa_engine\` JS 沙箱，支持上传/链接订阅/粘贴洛雪 \`.js\` 脚本或接入 \`lx-music-api-server\` 等接口，免登录解锁五大平台（酷我 / QQ 音乐 / 网易云 / 酷狗 / 咪咕），并与原生母带解密自动互补。"
-            echo "- **GitHub 新版本自动提醒**：管理界面内置版本更新检测，发布新版后用户可在界面直接查看更新日志并一键下载对应架构 \`.fpk\`。"
-            echo "- **x86_64 & ARM64 双架构纯静态单二进制**：无 Node.js、无 Python、无 Docker 依赖，构建阶段自动校验 ELF 架构头与飞牛 \`manifest\`。"
-            echo "- **自定义音质降级顺序 & 音频后缀排除 & 飞牛记录同步清理**：支持 19 档音质拖拽排序、10 种后缀过滤、在线深分页及飞牛下载歌单双向清理。"
-            echo ""
-            echo "### 安装 / 升级方式"
-            echo "1. 根据你的飞牛设备 CPU 架构下载对应的 \`hotmusic-fnos-${VERSION}-x86.fpk\` 或 \`hotmusic-fnos-${VERSION}-arm.fpk\`。"
-            echo "2. 在飞牛 NAS「应用中心 → 手动安装」中上传安装或直接覆盖升级（原有设置、登录凭据与自定义音源均自动保留）。"
+            echo "### 升级说明"
+            echo "1. 下载与飞牛设备架构对应的 \`.fpk\` 安装包。"
+            echo "2. 打开飞牛 NAS「应用中心 → 手动安装」直接上传覆盖升级，原有的曲库目录、平台登录凭据与自定义音源均自动保留。"
           } > release_notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then

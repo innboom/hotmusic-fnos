@@ -1,5 +1,5 @@
 appname               = hotmusic-fnos
-version               = 1.5.1
+version               = 1.5.2
 display_name          = HotMusic 无损音源扩展
 desc                  = 基于 HotDownloader 纯 Rust 核心的飞牛音乐无损扩展：默认酷我免登录母带解密，支持导入洛雪 (LX Music) 自定义 .js 音源与第三方 HTTP 接口免登录解锁五大平台（酷我/QQ/网易云/酷狗/咪咕），支持扫码认证、每日推荐与无损落盘。
 platform              = x86

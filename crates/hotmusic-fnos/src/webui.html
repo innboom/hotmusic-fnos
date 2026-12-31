@@ -171,19 +171,164 @@
     box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
     flex-shrink: 0;
   }
-  .release-notes-box {
-    background: var(--bg-rail);
+  .release-doc-card {
     border: 1px solid var(--line);
     border-radius: var(--radius-md);
-    padding: 12px 14px;
-    max-height: 240px;
-    overflow-y: auto;
-    font-size: 12.5px;
-    line-height: 1.6;
-    color: var(--ink-2);
-    white-space: pre-wrap;
-    word-break: break-word;
+    background: #ffffff;
+    overflow: hidden;
     margin: 10px 0 12px;
+    box-shadow: var(--shadow-xs);
+  }
+  .release-doc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 9px 14px;
+    background: var(--bg-rail);
+    border-bottom: 1px solid var(--line);
+    flex-wrap: wrap;
+  }
+  .release-doc-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 620;
+    color: var(--ink);
+  }
+  .release-notes-box {
+    background: #ffffff;
+    padding: 14px 16px;
+    max-height: 300px;
+    overflow-y: auto;
+    font-size: 13px;
+    line-height: 1.68;
+    color: var(--ink-2);
+    word-break: break-word;
+  }
+  .release-notes-box > *:first-child { margin-top: 0 !important; }
+  .release-notes-box > *:last-child { margin-bottom: 0 !important; }
+  .md-h1, .md-h2 {
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--ink);
+    margin: 14px 0 7px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--line-soft);
+    line-height: 1.35;
+  }
+  .md-h3, .md-h4 {
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--ink);
+    margin: 12px 0 6px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    line-height: 1.35;
+  }
+  .md-h3::before {
+    content: "";
+    width: 3px;
+    height: 12px;
+    border-radius: 2px;
+    background: var(--ink);
+    flex-shrink: 0;
+  }
+  .md-p {
+    margin: 6px 0;
+    color: var(--ink-2);
+  }
+  .md-ul, .md-ol {
+    margin: 6px 0 10px;
+    padding-left: 19px;
+    color: var(--ink-2);
+  }
+  .md-ul li, .md-ol li {
+    margin: 4px 0;
+    padding-left: 2px;
+  }
+  .md-ul li::marker { color: #94a3b8; }
+  .md-notes-strong, .release-notes-box strong {
+    color: var(--ink);
+    font-weight: 620;
+  }
+  .md-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+    color: #0f172a;
+    padding: 1px 6px;
+    border-radius: 5px;
+  }
+  .md-pre {
+    margin: 8px 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #0f172a;
+    color: #f8fafc;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.55;
+    overflow-x: auto;
+  }
+  .md-pre code {
+    background: transparent;
+    border: none;
+    color: inherit;
+    padding: 0;
+  }
+  .md-quote {
+    margin: 8px 0;
+    padding: 7px 12px;
+    border-left: 3px solid var(--blue);
+    background: var(--bg-rail);
+    border-radius: 0 7px 7px 0;
+    color: var(--ink-2);
+    font-size: 12.5px;
+  }
+  .md-hr {
+    border: none;
+    border-top: 1px solid var(--line);
+    margin: 12px 0;
+  }
+  .md-link {
+    color: var(--blue);
+    text-decoration: none;
+    font-weight: 550;
+  }
+  .md-link:hover { text-decoration: underline; }
+  .release-assets-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 10px;
+  }
+  .release-asset-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--bg-rail);
+    color: var(--ink-2);
+    font-size: 12px;
+    text-decoration: none;
+    transition: all 0.14s ease;
+  }
+  .release-asset-chip:hover {
+    border-color: #cbd5e1;
+    color: var(--ink);
+    background: #eef2f7;
+  }
+  .release-asset-chip.recommended {
+    border-color: var(--blue-border);
+    background: var(--blue-soft);
+    color: var(--blue);
+    font-weight: 550;
   }
   .brand-status {
     display: flex;
@@ -2369,7 +2514,7 @@
 
 <!-- 版本更新检测与 .fpk 下载弹窗 -->
 <div class="modal-mask" id="updateModal" onclick="if(event.target===this)closeUpdateModal()">
-  <div class="modal" style="max-width:540px;">
+  <div class="modal" style="max-width:620px;">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
       <h3 style="margin:0;">版本信息与 GitHub 更新</h3>
       <button class="btn btn-sm" type="button" id="btnForceCheckUpdate" onclick="checkGithubUpdate(true, true)">重新检查</button>
@@ -4735,15 +4880,204 @@ function renderUpdateIndicators() {
     const latestTag = currentUpdateInfo?.latestTag || "";
     const ignoredTag = localStorage.getItem("hotmusic_ignored_update_tag") || "";
     if (currentUpdateInfo?.hasUpdate && latestTag && ignoredTag !== latestTag) {
-      const titlePart = currentUpdateInfo.releaseTitle && currentUpdateInfo.releaseTitle !== latestTag
-        ? ` · ${currentUpdateInfo.releaseTitle}`
-        : "";
-      bannerTxt.textContent = `发现新版本 v${currentUpdateInfo.latestVersion}（当前 v${ver}）${titlePart}`;
+      bannerTxt.textContent = `发现新版本 v${currentUpdateInfo.latestVersion}（当前 v${ver}），点击可查看更新说明并下载对应架构安装包`;
       banner.classList.remove("hidden");
     } else {
       banner.classList.add("hidden");
     }
   }
+}
+
+function escapeHtmlSafe(raw) {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatInlineMarkdownSafe(rawLine) {
+  const codeTokens = [];
+  // 先提取行内反引号代码片段并单独转义，避免内部符号被加粗/斜体误匹配
+  const withPlaceholders = String(rawLine || "").replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<code class="md-code">${escapeHtmlSafe(code)}</code>`);
+    return `\u0000CODE${idx}\u0000`;
+  });
+
+  let html = escapeHtmlSafe(withPlaceholders);
+
+  // 安全超链接：仅放行 http:// 或 https://
+  html = html.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) => {
+    return `<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+  });
+
+  // 粗体、删除线、轻量斜体
+  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+  html = html.replace(/(^|[\s（(])\*([^*\s][^*]*?)\*(?=[\s）)，。,.!?:;]|$)/g, "$1<em>$2</em>");
+
+  // 还原行内代码令牌
+  html = html.replace(/\u0000CODE(\d+)\u0000/g, (_, i) => codeTokens[Number(i)] || "");
+  return html;
+}
+
+function renderMarkdownToSafeHtml(mdText) {
+  const lines = String(mdText || "").replace(/\r\n/g, "\n").trim().split("\n");
+  // 若首行是冗余的顶层 Release 大标题（如 "## HotMusic 飞牛音乐无损扩展 v1.x.x"），自动去重使排版更清爽
+  if (lines.length > 0 && /^#{1,2}\s+HotMusic\b/i.test(lines[0].trim())) {
+    lines.shift();
+    while (lines.length > 0 && !lines[0].trim()) lines.shift();
+  }
+
+  const out = [];
+  let inCode = false;
+  let codeBuf = [];
+  let listType = null; // "ul" | "ol"
+  let listItems = [];
+
+  const flushList = () => {
+    if (!listType || listItems.length === 0) return;
+    out.push(`<${listType} class="md-${listType}">${listItems.join("")}</${listType}>`);
+    listType = null;
+    listItems = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const trimmed = raw.trim();
+
+    if (trimmed.startsWith("```")) {
+      flushList();
+      if (!inCode) {
+        inCode = true;
+        codeBuf = [];
+      } else {
+        out.push(`<pre class="md-pre"><code>${escapeHtmlSafe(codeBuf.join("\n"))}</code></pre>`);
+        inCode = false;
+        codeBuf = [];
+      }
+      continue;
+    }
+
+    if (inCode) {
+      codeBuf.push(raw);
+      continue;
+    }
+
+    if (!trimmed) {
+      flushList();
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushList();
+      out.push('<hr class="md-hr" />');
+      continue;
+    }
+
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      flushList();
+      const lvl = Math.min(hMatch[1].length, 4);
+      const tag = lvl <= 2 ? "h4" : "h5";
+      out.push(`<${tag} class="md-h${lvl}">${formatInlineMarkdownSafe(hMatch[2].trim())}</${tag}>`);
+      continue;
+    }
+
+    const quoteMatch = trimmed.match(/^>\s?(.*)$/);
+    if (quoteMatch) {
+      flushList();
+      out.push(`<blockquote class="md-quote">${formatInlineMarkdownSafe(quoteMatch[1])}</blockquote>`);
+      continue;
+    }
+
+    const ulMatch = raw.match(/^\s*[-*+]\s+(.+)$/);
+    if (ulMatch) {
+      if (listType && listType !== "ul") flushList();
+      listType = "ul";
+      listItems.push(`<li>${formatInlineMarkdownSafe(ulMatch[1].trim())}</li>`);
+      continue;
+    }
+
+    const olMatch = raw.match(/^\s*\d+\.\s+(.+)$/);
+    if (olMatch) {
+      if (listType && listType !== "ol") flushList();
+      listType = "ol";
+      listItems.push(`<li>${formatInlineMarkdownSafe(olMatch[1].trim())}</li>`);
+      continue;
+    }
+
+    flushList();
+    out.push(`<p class="md-p">${formatInlineMarkdownSafe(trimmed)}</p>`);
+  }
+
+  flushList();
+  if (inCode && codeBuf.length > 0) {
+    out.push(`<pre class="md-pre"><code>${escapeHtmlSafe(codeBuf.join("\n"))}</code></pre>`);
+  }
+  return out.join("");
+}
+
+function compareSimpleSemver(a, b) {
+  const pa = String(a || "").replace(/^[vV]/, "").split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
+  const pb = String(b || "").replace(/^[vV]/, "").split("-")[0].split(".").map(n => parseInt(n, 10) || 0);
+  for (let i = 0; i < 3; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da > db ? 1 : -1;
+  }
+  return 0;
+}
+
+function buildReleaseDocCard(info) {
+  if (!info?.releaseNotes) return null;
+  const card = document.createElement("div");
+  card.className = "release-doc-card";
+
+  const head = document.createElement("div");
+  head.className = "release-doc-head";
+
+  const titleLeft = document.createElement("div");
+  titleLeft.className = "release-doc-title";
+  const verTag = info.latestTag || (info.latestVersion ? `v${info.latestVersion}` : "");
+  titleLeft.textContent = verTag ? `版本更新说明 · ${verTag}` : "版本更新说明";
+  head.appendChild(titleLeft);
+
+  if (info.publishedAt) {
+    const dateBadge = document.createElement("span");
+    dateBadge.className = "badge badge-muted";
+    dateBadge.textContent = "发布于 " + info.publishedAt.slice(0, 10);
+    head.appendChild(dateBadge);
+  }
+
+  const notesBox = document.createElement("div");
+  notesBox.className = "release-notes-box";
+  notesBox.innerHTML = renderMarkdownToSafeHtml(info.releaseNotes);
+
+  card.append(head, notesBox);
+  return card;
+}
+
+function buildReleaseAssetsBar(info, curPlat) {
+  const fpkAssets = (info?.assets || []).filter(a => a.name && a.name.toLowerCase().endsWith(".fpk"));
+  if (fpkAssets.length === 0) return null;
+  const bar = document.createElement("div");
+  bar.className = "release-assets-bar";
+  fpkAssets.forEach(asset => {
+    const a = document.createElement("a");
+    const isRec = asset.platform === curPlat;
+    a.className = "release-asset-chip" + (isRec ? " recommended" : "");
+    a.href = asset.downloadUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    const sizePart = asset.size > 0 ? ` · ${formatBytes(asset.size)}` : "";
+    const recTag = isRec ? "（当前设备架构）" : "";
+    a.textContent = `⬇ ${asset.name}${sizePart}${recTag}`;
+    bar.appendChild(a);
+  });
+  return bar;
 }
 
 function dismissCurrentUpdateBanner() {
@@ -4838,34 +5172,20 @@ function renderUpdateModalContent() {
     latEl.style.color = "var(--blue)";
     latEl.textContent = `v${info.latestVersion} (可升级)`;
 
-    const metaRow = document.createElement("div");
-    metaRow.style.display = "flex";
-    metaRow.style.alignItems = "center";
-    metaRow.style.justifyContent = "space-between";
-    metaRow.style.gap = "8px";
-    metaRow.style.flexWrap = "wrap";
+    const newBanner = document.createElement("div");
+    newBanner.className = "cs-test-banner";
+    newBanner.style.background = "var(--blue-soft)";
+    newBanner.style.border = "1px solid var(--blue-border)";
+    newBanner.style.color = "#1e40af";
+    newBanner.style.marginTop = "0";
+    newBanner.textContent = `🚀 发现新版本 v${info.latestVersion}（当前已安装 v${curVer}），已自动匹配当前设备 ${formatArchLabel(curPlat)} 安装包。`;
+    bodyArea.appendChild(newBanner);
 
-    const titleEl = document.createElement("div");
-    titleEl.style.fontWeight = "600";
-    titleEl.style.fontSize = "13.5px";
-    titleEl.textContent = info.releaseTitle || (`版本 ${info.latestTag}`);
-    metaRow.appendChild(titleEl);
+    const docCard = buildReleaseDocCard(info);
+    if (docCard) bodyArea.appendChild(docCard);
 
-    if (info.publishedAt) {
-      const dateStr = info.publishedAt.slice(0, 10);
-      const dateBadge = document.createElement("span");
-      dateBadge.className = "badge badge-info";
-      dateBadge.textContent = "发布于 " + dateStr;
-      metaRow.appendChild(dateBadge);
-    }
-    bodyArea.appendChild(metaRow);
-
-    if (info.releaseNotes) {
-      const notesBox = document.createElement("div");
-      notesBox.className = "release-notes-box";
-      notesBox.textContent = info.releaseNotes;
-      bodyArea.appendChild(notesBox);
-    }
+    const assetsBar = buildReleaseAssetsBar(info, curPlat);
+    if (assetsBar) bodyArea.appendChild(assetsBar);
 
     if (info.recommendedAsset?.downloadUrl) {
       const dlLink = document.createElement("a");
@@ -4880,20 +5200,23 @@ function renderUpdateModalContent() {
       actionsWrap.appendChild(closeBtn);
     }
   } else {
+    const isAhead = compareSimpleSemver(curVer, info.latestVersion) > 0;
     latEl.style.color = "var(--green)";
-    latEl.textContent = `v${info.latestVersion} (已是最新)`;
+    latEl.textContent = isAhead
+      ? `v${info.latestVersion} (当前本地版本更新)`
+      : `v${info.latestVersion} (已是最新)`;
 
     const okBox = document.createElement("div");
     okBox.className = "cs-test-banner ok";
-    okBox.textContent = `✓ 当前安装的 v${curVer} 已是 GitHub (${info.repo}) 最新正式版本。`;
+    okBox.style.marginTop = "0";
+    okBox.textContent = isAhead
+      ? `✓ 当前运行的 v${curVer} 高于 GitHub 已发布正式版 (v${info.latestVersion})，可能是刚安装的本地构建或新版本尚在云端打包中。`
+      : `✓ 当前安装的 v${curVer} 已是 GitHub (${info.repo}) 最新正式版本。`;
     bodyArea.appendChild(okBox);
 
-    if (info.releaseNotes) {
-      const notesBox = document.createElement("div");
-      notesBox.className = "release-notes-box";
-      notesBox.textContent = info.releaseNotes;
-      bodyArea.appendChild(notesBox);
-    }
+    const docCard = buildReleaseDocCard(info);
+    if (docCard) bodyArea.appendChild(docCard);
+
     actionsWrap.appendChild(closeBtn);
   }
 }
